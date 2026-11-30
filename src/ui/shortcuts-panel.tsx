@@ -7,7 +7,8 @@ interface ShortcutsPanelProps {
   onClose: () => void
 }
 
-const equationSections = [['tab', 'Palavra + Tab'], ['direct', 'Digite direto']] as const
+const equationSections = [['unicode', 'Símbolos no texto · Palavra + Tab'], ['tab', 'Palavra + Tab dentro da fórmula'],
+  ['direct', 'Digite direto dentro da fórmula']] as const
 
 function ShortcutList({ entries }: { entries: readonly Shortcut[] }) {
   if (!entries.length) return null

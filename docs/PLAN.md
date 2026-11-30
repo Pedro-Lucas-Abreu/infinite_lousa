@@ -66,6 +66,17 @@ Depois do Marco 5, avaliar com baixa prioridade a detecção de duas abas editan
 ### Equações editáveis
 
 - `Q`, digitação e Enter inserem a equação. Duplo clique reabre o LaTeX original. O editor mostra falhas junto à expressão e Esc cancela. O mesmo layout deve participar de Z, seleção e exportação.
+
+#### Evolução aprovada do editor e dos hiperlinks
+
+- Unificar `T` e `Q` no mesmo editor. `T` começa em texto e `Q` posiciona o cursor dentro de uma fórmula destacada. Usar `$...$` para fórmulas em linha e `$$...$$` para destaque, com prévia, alinhamento com o texto e tratamento de valores como `R$ 50`.
+- Oferecer símbolos Unicode por palavra seguida de Tab e por menu pesquisável. Dentro de LaTeX, manter as expansões e a navegação entre campos. Reaproveitar MathJax local para os desenhos vetoriais e guardar o texto editável com suas caixas de layout.
+- Criar links ao colar URLs na lousa ou no editor. `Ctrl+K` permite dar nome, editar e remover. Abrir em nova aba com Ctrl+clique ou clique na apresentação. O gesto de Ctrl+arrastar continua movendo a lousa. Validar endereços HTTP(S) na entrada, na leitura de arquivos e antes de abrir.
+- Estender o `.board` v1 com o objeto `richText`. Manter a leitura dos objetos `text` e `equation`, inclusive os passos de Bhaskara. Preservar posição, transformação e histórico na edição.
+- Compartilhar o layout entre tela, PNG e PDF. No PDF, escrever a matemática em vetor e criar anotações URI com a rotação, a escala e o recorte do quadro. No PNG, manter a aparência sublinhada do link.
+- Validar parser, layout, segurança das URLs, persistência e PDF com testes unitários. Exercitar o editor, os gestos e os formatos no navegador e publicar pelo fluxo do GitHub Pages. Trabalho de desempenho segue fora desta entrega.
+
+#### Decisão histórica do motor LaTeX
 - No Marco 4, prototipar KaTeX com suas fontes OFL-1.1 e MathJax com saída SVG. Usar o mesmo conjunto de expressões para comparar frações, radicais, índices, expoentes, letras gregas, delimitadores, matrizes, somatórios, integrais e texto em português. Publicar exemplos e a quantidade de expressões atendidas, o tempo em ms da inicialização até a primeira expressão pronta com cache frio e quente, os bytes do bundle de produção incluindo fontes, e o trabalho necessário para gerar primitivas vetoriais para Canvas e PDF. Verificar o resultado do PDF com suas operações vetoriais. Escolher com base nos resultados e apresentá-los ao usuário. Considerar `opentype.js` e Go Fonts somente se os dois protótipos não atenderem aos requisitos. [Opções do KaTeX](https://katex.org/docs/options) · [Saída SVG do MathJax](https://docs.mathjax.org/en/latest/output/svg.html)
 
 ### Exportação

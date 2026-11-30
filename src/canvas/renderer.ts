@@ -2,7 +2,7 @@ import { viewportBounds, worldToScreen } from '../core/camera'
 import type { Scene } from '../core/scene'
 import { strokeContours } from '../core/stroke'
 import type { Affine, BoardObject, Bounds, Camera, InstrumentObject, PageObject, Point, Stroke, Viewport } from '../core/types'
-import { drawEquationObject, drawInstrument, drawPlotObject, drawShape, drawSolid, drawTextObject } from './drawings'
+import { drawEquationObject, drawInstrument, drawPlotObject, drawRichText, drawShape, drawSolid, drawTextObject } from './drawings'
 import { rectanglePoints, selectionHandles } from './geometry'
 
 export type BoardBackground = 'white' | 'dark' | 'dotted' | 'grid' | 'millimeter'
@@ -195,6 +195,10 @@ export class CanvasRenderer {
     }
     if (object.type === 'equation') {
       drawEquationObject(context, object, this.boardColor(object.props.color, object.parentId))
+      return
+    }
+    if (object.type === 'richText') {
+      drawRichText(context, object, this.boardColor(object.props.color, object.parentId), this.darkPaper && !object.parentId)
       return
     }
     if (object.type === 'plot') {

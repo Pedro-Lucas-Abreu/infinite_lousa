@@ -1,6 +1,7 @@
 import { latexExpansionDetails, latexReplacementDetails } from '../equations/shortcuts'
+import { textSymbols } from '../richtext/source'
 
-export type ShortcutScope = 'board' | 'controller' | 'text' | 'equation' | 'panel' | 'plot' | 'solid' | 'quick-graph' | 'calculator' | 'bhaskara' | 'new-board'
+export type ShortcutScope = 'board' | 'controller' | 'rich-text' | 'panel' | 'plot' | 'solid' | 'quick-graph' | 'calculator' | 'bhaskara' | 'new-board'
 export type ShortcutCategory = 'Ferramentas' | 'Lousa' | 'PDF e quadros' | 'Equações' | 'Edição'
 
 export interface KeyBinding {
@@ -17,7 +18,7 @@ export interface KeyBinding {
 }
 
 interface PointerBinding {
-  gesture: 'pan' | 'zoom' | 'edit' | 'polygon' | 'dock' | 'drop' | 'paste' | 'pinch' | 'constrain' | 'select'
+  gesture: 'pan' | 'zoom' | 'edit' | 'polygon' | 'dock' | 'drop' | 'paste' | 'pinch' | 'constrain' | 'select' | 'open-link'
   condition?: 'ctrl' | 'space' | 'hand' | 'shift' | 'alt'
   button?: number
 }
@@ -30,7 +31,7 @@ export interface Shortcut {
   keys: readonly string[]
   bindings: readonly KeyBinding[]
   pointerBindings: readonly PointerBinding[]
-  equation?: { mode: 'tab' | 'direct'; preview: string; code: string }
+  equation?: { mode: 'tab' | 'direct' | 'unicode'; preview: string; code: string }
 }
 
 const visibleKey: Readonly<Record<string, string>> = {
@@ -56,10 +57,10 @@ function board<Id extends string>(id: Id, category: ShortcutCategory, action: st
 }
 
 function equationHelp<Id extends string>(id: Id, trigger: string, details: { name: string; preview: string; code: string },
-  mode: 'tab' | 'direct') {
-  const keys = mode === 'tab' ? [`${trigger} + Tab`] : [trigger]
+  mode: 'tab' | 'direct' | 'unicode') {
+  const keys = mode === 'direct' ? [trigger] : [`${trigger} + Tab`]
   return {
-    ...entry(id, 'equation', 'Equações', details.name, [], keys),
+    ...entry(id, 'rich-text', 'Equações', details.name, [], keys),
     equation: { mode, code: details.code, preview: details.preview },
   }
 }
@@ -119,6 +120,7 @@ export const shortcuts = [
   board('delete', 'Edição', 'Apagar seleção', plain('Delete')),
   board('duplicate', 'Edição', 'Duplicar seleção', command('d')),
   board('copy', 'Edição', 'Copiar seleção', command('c')),
+  board('insert-link', 'Edição', 'Inserir ou editar hiperlink na lousa', command('k')),
   board('cut', 'Edição', 'Recortar seleção', command('x')),
   entry('paste', 'board', 'Edição', 'Colar seleção ou importar arquivo da área de transferência',
     [{ key: 'v', modifier: 'command', native: true }], [], [{ gesture: 'paste' }]),
@@ -178,11 +180,14 @@ export const shortcuts = [
   entry('hold-to-recognize-shape', 'controller', 'Ferramentas', 'Reconhecer a forma do traço da caneta', [],
     ['Segure o botão esquerdo parado por 0,7 s']),
   board('escape', 'Lousa', 'Limpar seleção, cancelar quadro ou sair de modo temporário', plain('Escape')),
-  entry('edit-text', 'controller', 'Edição', 'Editar texto com seleção ou laço', [], ['Duplo clique'],
+  entry('edit-text', 'controller', 'Edição', 'Editar texto ou fórmula com Seleção ou Laço', [], ['Duplo clique'],
     [{ gesture: 'edit', button: primary }]),
-  entry('text-save', 'text', 'Edição', 'Salvar texto', [{ key: 'Enter' }]),
-  entry('text-newline', 'text', 'Edição', 'Nova linha no texto', [{ key: 'Enter', shift: true, native: true }]),
-  entry('text-cancel', 'text', 'Edição', 'Cancelar edição de texto', [plain('Escape')]),
+  entry('rich-save', 'rich-text', 'Edição', 'Inserir ou salvar texto e fórmulas', [{ key: 'Enter' }]),
+  entry('rich-newline', 'rich-text', 'Edição', 'Nova linha no texto', [{ key: 'Enter', shift: true, native: true }]),
+  entry('rich-cancel', 'rich-text', 'Edição', 'Cancelar edição de texto ou fórmula', [plain('Escape')]),
+  entry('rich-link', 'rich-text', 'Edição', 'Inserir ou editar hiperlink no texto', [command('k')]),
+  entry('open-link', 'controller', 'Edição', 'Abrir hiperlink em outra aba', [], ['Ctrl + clique', 'Clique na apresentação'],
+    [{ gesture: 'open-link', button: primary, condition: 'ctrl' }, { gesture: 'open-link', button: primary }]),
   entry('edit-plot', 'controller', 'Edição', 'Editar plano cartesiano com Seleção ou Laço', [], ['Duplo clique'],
     [{ gesture: 'edit', button: primary }]),
   entry('plot-save', 'plot', 'Edição', 'Inserir ou salvar plano cartesiano', [{ key: 'Enter' }]),
@@ -202,12 +207,10 @@ export const shortcuts = [
   entry('calculator-paste', 'calculator', 'Ferramentas', 'Colar um número na calculadora', [{ ...command('v'), native: true }]),
   entry('bhaskara-solve', 'bhaskara', 'Ferramentas', 'Resolver a equação no painel de Bhaskara', [plain('Enter')]),
   entry('bhaskara-cancel', 'bhaskara', 'Ferramentas', 'Fechar o painel de Bhaskara', [plain('Escape')]),
-  entry('edit-equation', 'controller', 'Equações', 'Editar equação com seleção ou laço', [], ['Duplo clique'],
-    [{ gesture: 'edit', button: primary }]),
-  entry('equation-save', 'equation', 'Equações', 'Inserir ou salvar equação', [plain('Enter')]),
-  entry('equation-cancel', 'equation', 'Equações', 'Cancelar edição de equação', [plain('Escape')]),
-  entry('equation-expand', 'equation', 'Equações', 'Expandir modelo LaTeX ou avançar pelo próximo campo', [{ key: 'Tab' }]),
-  entry('equation-typing', 'equation', 'Equações', 'Inserir agrupamentos ou avançar pelo fechamento de chave', equationTypingKeys),
+  entry('rich-expand', 'rich-text', 'Equações', 'Inserir símbolo no texto, expandir modelo LaTeX ou avançar pelo próximo campo', [{ key: 'Tab' }]),
+  entry('rich-typing', 'rich-text', 'Equações', 'Inserir agrupamentos ou avançar pelo fechamento de chave', equationTypingKeys),
+  ...Object.entries(textSymbols).map(([token, details]) =>
+    equationHelp(`text-symbol-${token}` as const, token, { name: details.name, preview: details.symbol, code: details.symbol }, 'unicode')),
   ...Object.entries(latexExpansionDetails).map(([token, details]) =>
     equationHelp(`equation-template-${token}` as const, token, details, 'tab')),
   ...Object.entries(latexReplacementDetails).map(([symbol, details]) =>
@@ -284,6 +287,11 @@ export function shouldExtendSelection(event: Pick<PointerEvent, 'button' | 'shif
     binding.button === event.button && binding.condition === 'shift' && event.shiftKey)
 }
 
-export function acceptsPointer(id: 'edit-text' | 'edit-equation' | 'edit-plot' | 'edit-solid' | 'finish-polygon' | 'dock-bar', button: number): boolean {
+export function acceptsPointer(id: 'edit-text' | 'edit-plot' | 'edit-solid' | 'finish-polygon' | 'dock-bar', button: number): boolean {
   return byId.get(id)!.pointerBindings.some((binding) => binding.button === button)
+}
+
+export function shouldOpenLink(button: number, ctrl: boolean, presentation: boolean): boolean {
+  return byId.get('open-link')!.pointerBindings.some((binding) => binding.button === button &&
+    (binding.condition === 'ctrl' ? ctrl : presentation))
 }

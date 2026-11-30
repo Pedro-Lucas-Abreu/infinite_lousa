@@ -187,25 +187,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, canvas:focus-vi
 .instruments-menu .tool-settings-body { min-width: 228px; }
 .file-actions .pdf-instruments-option { padding: 4px 8px; }
 .compass-instructions { flex: 1 1 16rem; margin: 0; font-size: .875rem; }
-.board-text-editor {
-  position: absolute;
-  z-index: 1;
-  width: min(300px, calc(100% - 16px));
-  padding: 7px 9px;
-  color: #192038;
-  background: #fff;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-  box-shadow: 0 3px 14px #19203826;
-  font: 18px/1.25 Arial, sans-serif;
-  resize: vertical;
-}
-.board-equation-editor {
+.rich-text-editor {
   position: absolute;
   z-index: 2;
   display: grid;
   gap: 6px;
-  width: min(330px, calc(100% - 16px));
+  width: min(432px, calc(100% - 16px));
+  overflow: auto;
   padding: 10px;
   background: #fff;
   border: 1px solid var(--accent);
@@ -213,12 +201,37 @@ button:focus-visible, input:focus-visible, select:focus-visible, canvas:focus-vi
   box-shadow: 0 3px 14px #19203826;
   font-size: .875rem;
 }
-.board-equation-editor input {
+.rich-text-editor input, .rich-text-editor textarea {
   min-width: 0;
+  width: 100%;
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 5px;
   font-family: Consolas, monospace;
+}
+.rich-text-editor textarea { min-height: 68px; resize: vertical; }
+.rich-text-editor label { display: grid; gap: 3px; }
+.rich-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.rich-tools button, .rich-symbol-grid button {
+  min-height: 34px;
+  padding: 3px 7px;
+  color: #192038;
+  background: #f5f6f8;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.rich-tools button:enabled:hover, .rich-symbol-grid button:hover { background: #e8ebf2; }
+.rich-symbols, .rich-link-fields { padding: 7px; border: 1px solid var(--line); border-radius: 5px; }
+.rich-link-fields { min-width: 0; margin: 0; }
+.rich-link-fields label { margin-bottom: 6px; }
+.rich-link-fields p { color: #a52331; margin: 6px 0; }
+.rich-symbol-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+  gap: 4px;
+  margin-top: 6px;
+  max-height: 116px;
+  overflow-y: auto;
 }
 .equation-preview { min-height: 36px; max-height: 100px; overflow: auto; padding: 3px; }
 .equation-preview span { color: var(--muted); }

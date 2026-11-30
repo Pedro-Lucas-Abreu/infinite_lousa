@@ -84,9 +84,9 @@ function vectorPaths(element: LiteElement, inherited: Affine, paths: EquationPat
   }
 }
 
-async function typeset(expression: string, fontSize: number): Promise<RenderedEquation> {
+async function typeset(expression: string, fontSize: number, display: boolean): Promise<RenderedEquation> {
   tex.reset();
-  const result = await mathDocument.convertPromise(expression, { display: true });
+  const result = await mathDocument.convertPromise(expression, { display });
   const svg = adaptor.childNodes(result).find((node) => node instanceof LiteElement && node.kind === "svg");
   if (!(svg instanceof LiteElement)) throw new Error("Não foi possível desenhar a equação.");
   const [x, y, width, height] = attribute(svg, "viewBox").trim().split(/\s+/).map(Number);
@@ -100,11 +100,11 @@ async function typeset(expression: string, fontSize: number): Promise<RenderedEq
   if (paths.length > 2_048 || paths.reduce((total, path) => total + path.d.length, 0) > 2_000_000) {
     throw new Error("A equação tem detalhes demais para salvar na lousa.");
   }
-  return { width: width * scale + 2 * margin, height: height * scale + 2 * margin, paths };
+  return { width: width * scale + 2 * margin, height: height * scale + 2 * margin, baseline: margin - y * scale, paths };
 }
 
-export function typesetEquation(expression: string, fontSize: number): Promise<RenderedEquation> {
-  const result = pending.then(() => typeset(expression, fontSize));
+export function typesetEquation(expression: string, fontSize: number, display: boolean): Promise<RenderedEquation> {
+  const result = pending.then(() => typeset(expression, fontSize, display));
   pending = result.catch(() => {});
   return result;
 }

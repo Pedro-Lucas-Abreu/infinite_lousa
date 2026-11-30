@@ -1,8 +1,9 @@
 import { shapeArcSegments, shapeArrowHead } from "../core/shapes";
-import type { EquationObject, InstrumentObject, PlotObject, ShapeObject, SolidObject, TextObject } from "../core/types";
+import type { EquationObject, EquationPath, InstrumentObject, PlotObject, RichTextObject, ShapeObject, SolidObject, TextObject } from "../core/types";
 import { getInstrumentGeometry } from "../instruments/geometry";
 import { getPlotGeometry, type PlotLine } from "../plot/geometry";
 import { projectSolid, solidDash, SOLID_FILL_OPACITY } from "../solids/geometry";
+import { linkColor, linkUnderline } from "../richtext/layout";
 
 export const TEXT_LINE_HEIGHT = 1.25;
 export const PLOT_GRID_OPACITY = 0.28;
@@ -70,7 +71,10 @@ export function drawTextObject(context: CanvasRenderingContext2D, object: TextOb
 }
 
 export function drawEquationObject(context: CanvasRenderingContext2D, object: EquationObject, color: string): void {
-  const { paths } = object.props;
+  drawMathPaths(context, object.props.paths, color);
+}
+
+function drawMathPaths(context: CanvasRenderingContext2D, paths: readonly EquationPath[], color: string): void {
   let geometry = equationPaths.get(paths);
   if (!geometry) {
     geometry = paths.map(({ d }) => new Path2D(d));
@@ -84,6 +88,30 @@ export function drawEquationObject(context: CanvasRenderingContext2D, object: Eq
     context.fill(path);
     context.restore();
   }
+}
+
+export function drawRichText(context: CanvasRenderingContext2D, object: RichTextObject, color: string, dark: boolean): void {
+  const { fontSize, runs } = object.props;
+  context.save();
+  context.font = `${fontSize}px Arial, sans-serif`;
+  context.textAlign = "left";
+  context.textBaseline = "alphabetic";
+  for (const run of runs) {
+    context.save();
+    context.translate(run.x, run.y);
+    const ink = run.url ? linkColor(dark) : color;
+    if (run.kind === "text") {
+      context.fillStyle = ink;
+      context.fillText(run.text, 0, run.baseline);
+    } else drawMathPaths(context, run.paths, ink);
+    if (run.url) {
+      const { y, size } = linkUnderline(run, fontSize);
+      context.fillStyle = ink;
+      context.fillRect(0, y, run.width, size);
+    }
+    context.restore();
+  }
+  context.restore();
 }
 
 function plotLinePath(lines: readonly PlotLine[]): Path2D {

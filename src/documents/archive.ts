@@ -6,6 +6,8 @@ import { isInstrumentKind } from "../instruments/geometry";
 import { projectSolid, validSolidSettings } from "../solids/geometry";
 import { parsePlotExpression } from "../plot/expression";
 import { MAX_PLOT_FUNCTIONS, validatePlotSettings, type PlotSettings } from "../plot/geometry";
+import type { RichRun } from "../richtext/layout";
+import { MAX_RICH_GEOMETRY, MAX_RICH_PATHS, MAX_RICH_RUNS, MAX_RICH_SOURCE, validatedUrl } from "../richtext/source";
 
 const MAX_ARCHIVE = 128 * 1024 * 1024;
 const MAX_TOTAL = 192 * 1024 * 1024;
@@ -233,6 +235,31 @@ function validateEquationPaths(value: unknown): EquationPath[] {
   });
 }
 
+function validateRichRuns(value: unknown, boxWidth: number, boxHeight: number): RichRun[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_RICH_RUNS) throw new Error("Invalid rich text runs.");
+  let pathCount = 0, geometry = 0, textLength = 0;
+  return value.map((run) => {
+    if (!isRecord(run)) throw new Error("Invalid rich text run.");
+    const { x, y, width, height } = run;
+    if (!finite(x) || !finite(y) || !finite(width) || !finite(height) || x < 0 || y < 0 || width < 0 || height <= 0 ||
+        x + width > boxWidth * (1 + 1e-10) || y + height > boxHeight * (1 + 1e-10)) throw new Error("Invalid rich text run box.");
+    const url = typeof run.url === "string" ? validatedUrl(run.url) : undefined;
+    if (run.url !== undefined && !url) throw new Error("Invalid rich text hyperlink.");
+    const box = { x, y, width, height, ...(url ? { url } : {}) };
+    if (run.kind === "text" && typeof run.text === "string" && !/[\r\n]/.test(run.text) &&
+      (textLength += run.text.length) <= MAX_RICH_SOURCE * 4 && finite(run.baseline) && run.baseline >= 0 && run.baseline <= height) {
+      return { ...box, kind: "text", text: run.text, baseline: run.baseline };
+    }
+    if (run.kind === "math") {
+      const paths = validateEquationPaths(run.paths);
+      pathCount += paths.length;
+      geometry += paths.reduce((sum, { d }) => sum + d.length, 0);
+      if (paths.length && pathCount <= MAX_RICH_PATHS && geometry <= MAX_RICH_GEOMETRY) return { ...box, kind: "math", paths };
+    }
+    throw new Error("Invalid rich text run.");
+  });
+}
+
 function validateScene(scene: unknown): SceneSnapshot {
   if (!isRecord(scene) || scene.version !== 1 || !Array.isArray(scene.objects) ||
       scene.objects.length > MAX_OBJECTS) {
@@ -316,6 +343,13 @@ function validateScene(scene: unknown): SceneSnapshot {
         throw new Error("Invalid text object.");
       }
       return { ...base, ...attachment, type: "text", props: { text, width, height, color, fontSize } };
+    }
+    if (object.type === "richText") {
+      const { source, color, fontSize } = props;
+      if (typeof source !== "string" || !source.trim() || source.length > MAX_RICH_SOURCE ||
+        !isColor(color) || !finite(fontSize) || fontSize <= 0) throw new Error("Invalid rich text object.");
+      return { ...base, ...attachment, type: "richText",
+        props: { source, width, height, color, fontSize, runs: validateRichRuns(props.runs, width, height) } };
     }
     if (object.type === "equation") {
       const { latex, color, fontSize, paths } = props;

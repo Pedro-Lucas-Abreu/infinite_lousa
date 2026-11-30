@@ -5,6 +5,12 @@
 - Define key bindings and their Portuguese descriptions in `src/shortcuts/index.ts`. Keyboard handlers look up an action by scope. The shortcuts panel and UI hints read the same registry. Keep the browser's native paste event for clipboard files.
 - Equation editing is a pure source and selection transform in `src/equations/editing.ts`. The control restores the caret after applying a transform. `src/equations/shortcuts.ts` defines the expansions and replacements with localized names and previews used by the searchable panel. The renderer receives the resulting LaTeX as entered.
 
+## Unified math text and hyperlinks
+
+- T and Q open the same editor. Q preselects the insertion point inside display math. Text supports dollar delimiters, literal currency and Unicode symbols. Formula runs use MathJax's SVG geometry and baseline. Text, math and hyperlink runs share their layout across canvas, PNG and PDF.
+- Rich text adds a v1 scene type with editable source and validated local runs. Legacy text, equations and Bhaskara retain their existing storage. Editing them keeps the object ID, transform and PDF attachment.
+- Treat links as data with explicit HTTP(S) validation. A click can open a link while Ctrl dragging still pans the board. PDF links use transformed and frame-clipped boxes. The archive worker validates runs independently of the MathJax renderer.
+
 ## Scope and workflow
 
 - The functionality-first brief supersedes the older milestones below. Complete one stage, run the production build and unit tests for new logic, publish to GitHub Pages, and update the Brazilian Portuguese `CHANGELOG.md`. Stop after delivery and wait for classroom feedback. Performance work starts with an observed classroom issue.

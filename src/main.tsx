@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { create } from 'zustand'
 import { BoardController } from './canvas/controller'
-import type { BoardTool, BrushStyle } from './canvas/controller'
+import type { BoardTool, BrushStyle, EditableText, RichEditRequest } from './canvas/controller'
 import { screenToWorld } from './core/camera'
 import { objectBounds, Scene } from './core/scene'
-import type { Affine, BoardChange, BoardObject, EquationObject, EquationPath, FrameObject, InstrumentObject, PageObject, PlotObject, Point, SolidObject, TextObject } from './core/types'
+import type { Affine, BoardChange, BoardObject, EquationObject, FrameObject, InstrumentObject, PageObject, PlotObject, Point, RichTextObject, SolidObject } from './core/types'
 import { BoardDocument } from './documents/store'
 import { decodeFromFile, openBoardFile, saveBoardFile, savePdfFile, type BoardFileLink } from './documents/files'
 import { beginNewBoard, emptyBoard, NEW_BOARD_UNDO_MS, NewBoardUndo, newBoardCamera, newBoardFile,
@@ -21,8 +21,9 @@ import { exportPdf, exportPng } from './pdf/export'
 import { ImagePreviews, importImage } from './ui/assets'
 import { fitCamera, framesForPages } from './ui/frames'
 import { backgrounds, compassTools, initialFavorites, shapeTools, tools, Tools } from './ui/tools'
-import { TextEditor } from './ui/text-editor'
-import { EquationEditor } from './ui/equation-editor'
+import { RichTextEditor } from './ui/rich-text-editor'
+import { layoutRichText, type RichLayout } from './richtext/layout'
+import { MAX_RICH_SOURCE, pastedRichText, plainSource } from './richtext/source'
 import { PlotEditor } from './ui/plot-editor'
 import { SolidEditor } from './ui/solid-editor'
 import { QuickGraph } from './ui/quick-graph'
@@ -36,7 +37,6 @@ import { alignPlotAxes } from './plot/object'
 import { nextPlotColor, PLOT_NOT_VISIBLE } from './plot/quick-graph'
 import { instrumentDimensions, type InstrumentKind } from './instruments/geometry'
 import { defaultSolid, projectSolid, type SolidProps } from './solids/geometry'
-import { textBoxDimensions } from './ui/text'
 import type { Background, Dock } from './ui/tools'
 import './styles.css'
 
@@ -54,21 +54,15 @@ interface BoardSettings {
   lockCompassRadius: boolean
 }
 
-interface TextDraft {
+interface RichDraft {
   position: Point
   origin: Point
   fontSize: number
   color: string
-  object?: TextObject
-  parentId?: string
-}
-
-interface EquationDraft {
-  position: Point
-  origin: Point
-  color: string
-  fontSize: number
-  object?: EquationObject
+  initial: string
+  caret?: number
+  startLink?: true
+  object?: EditableText
   parentId?: string
 }
 
@@ -142,6 +136,15 @@ function isTextEntry(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, [data-board-editor]')))
 }
 
+let measureContext: CanvasRenderingContext2D | null = null
+
+function measureRichText(text: string, size: number): number {
+  measureContext ??= document.createElement('canvas').getContext('2d')
+  if (!measureContext) return text.length * size * 0.6
+  measureContext.font = `${size}px Arial, sans-serif`
+  return measureContext.measureText(text).width
+}
+
 function Board() {
   const confirmedCanvas = useRef<HTMLCanvasElement>(null)
   const liveCanvas = useRef<HTMLCanvasElement>(null)
@@ -162,8 +165,7 @@ function Board() {
   const frameName = useRef('')
   const createPdfFrames = useRef(true)
   const resetPreviews = useRef<(() => void) | null>(null)
-  const textDraftRef = useRef<TextDraft | null>(null)
-  const equationDraftRef = useRef<EquationDraft | null>(null)
+  const richDraftRef = useRef<RichDraft | null>(null)
   const plotDraftRef = useRef<PlotDraft | null>(null)
   const solidDraftRef = useRef<SolidDraft | null>(null)
   const quickGraphRef = useRef<QuickGraphDraft | null>(null)
@@ -176,8 +178,7 @@ function Board() {
   const [frames, setFrames] = useState<readonly FrameObject[]>([])
   const [pdfPages, setPdfPages] = useState<readonly PageObject[]>([])
   const [activeFrame, setActiveFrame] = useState<string | null>(null)
-  const [textDraft, setTextDraft] = useState<TextDraft | null>(null)
-  const [equationDraft, setEquationDraft] = useState<EquationDraft | null>(null)
+  const [richDraft, setRichDraft] = useState<RichDraft | null>(null)
   const [plotDraft, setPlotDraft] = useState<PlotDraft | null>(null)
   const [solidDraft, setSolidDraft] = useState<SolidDraft | null>(null)
   const [quickGraph, setQuickGraph] = useState<QuickGraphDraft | null>(null)
@@ -215,61 +216,65 @@ function Board() {
     setBhaskaraOpen(open)
   }
 
-  function openTextEditor(request: { point: Point; screen: Point; object?: TextObject; parentId?: string }) {
+  function makeRichDraft(request: RichEditRequest): RichDraft | undefined {
     const board = controller.current
-    if (!board || !documentRef.current || fileOperation.current || textDraftRef.current || equationDraftRef.current || plotDraftRef.current || solidDraftRef.current) return
-    const { point, screen, object, parentId } = request
+    if (!board || !documentRef.current) return
+    const { point, screen, object, parentId, mode } = request
     const viewport = board.getViewport()
-    const settings = useSettings.getState()
-    const value: TextDraft = {
-      position: { x: Math.max(8, Math.min(screen.x, viewport.width - 308)), y: Math.max(8, Math.min(screen.y, viewport.height - 176)) },
-      origin: point,
-      fontSize: object?.props.fontSize ?? 24 / board.getCamera().zoom,
-      color: object?.props.color ?? settings.favorites[settings.favorite].color,
-      object, parentId,
+    const initial = object?.type === 'richText' ? object.props.source
+      : object?.type === 'equation' ? '$$' + object.props.latex + '$$'
+      : object?.type === 'text' ? plainSource(object.props.text)
+      : mode === 'equation' ? '$$$$' : ''
+    return {
+      position: { x: Math.max(8, Math.min(screen.x, viewport.width - 440)),
+        y: Math.max(8, Math.min(screen.y, viewport.height - 295)) },
+      origin: point, object, parentId, initial,
+      fontSize: object?.props.fontSize ?? (mode === 'equation' ? 29 : 24) / board.getCamera().zoom,
+      color: object?.props.color ?? board.getStyle().color,
+      ...(mode === 'equation' ? { caret: initial.length - 2 } : {}),
+      ...(mode === 'link' ? { startLink: true } : {}),
     }
-    textDraftRef.current = value
-    setTextDraft(value)
   }
 
-  function openEquationEditor(request: { point: Point; screen: Point; object?: EquationObject; parentId?: string }) {
-    const board = controller.current
-    if (!board || !documentRef.current || fileOperation.current || textDraftRef.current || equationDraftRef.current || plotDraftRef.current || solidDraftRef.current) return
-    const { point, screen, object, parentId } = request
-    const viewport = board.getViewport()
-    const settings = useSettings.getState()
-    const draft: EquationDraft = {
-      position: { x: Math.max(8, Math.min(screen.x, viewport.width - 338)), y: Math.max(8, Math.min(screen.y, viewport.height - 208)) },
-      origin: point,
-      fontSize: object?.props.fontSize ?? 29 / board.getCamera().zoom,
-      color: object?.props.color ?? settings.favorites[settings.favorite].color,
-      object, parentId,
-    }
-    equationDraftRef.current = draft
-    setEquationDraft(draft)
+  function openRichEditor(request: RichEditRequest) {
+    if (fileOperation.current || richDraftRef.current || plotDraftRef.current || solidDraftRef.current ||
+      quickGraphRef.current || presentingRef.current) return
+    const draft = makeRichDraft(request)
+    if (!draft) return
+    richDraftRef.current = draft
+    setRichDraft(draft)
   }
 
-  function closeEquationEditor() {
-    equationDraftRef.current = null
-    setEquationDraft(null)
+  function closeRichEditor() {
+    richDraftRef.current = null
+    setRichDraft(null)
     liveCanvas.current?.focus({ preventScroll: true })
   }
 
-  function commitEquation(latex: string, vector: { width: number; height: number; paths: readonly EquationPath[] }) {
-    const draft = equationDraftRef.current
+  function saveRichText(draft: RichDraft, source: string, layout: RichLayout) {
     const scene = sceneRef.current
-    if (!draft || !scene) return
-    closeEquationEditor()
+    if (!scene || !documentRef.current || fileOperation.current) return
     const before = draft.object
-    if (before && (scene.get(before.id) !== before || before.props.latex === latex)) return
+    if (before && (scene.get(before.id) !== before || source === draft.initial)) return
+    if (!layout.runs.some((run) => run.kind === 'math' || run.text.trim())) {
+      if (before) applyChanges([{ before }])
+      return
+    }
     const parentId = draft.parentId && scene.get(draft.parentId)?.type === 'pdfPage' ? draft.parentId : undefined
-    const after: EquationObject = {
-      ...(before ?? { id: crypto.randomUUID(), type: 'equation', locked: false, zIndex: scene.nextZIndex(),
-        transform: [1, 0, 0, 1, draft.origin.x, draft.origin.y] as const,
-        ...(parentId ? { parentId } : {}) }),
-      props: { latex, color: draft.color, fontSize: draft.fontSize, ...vector },
+    const after: RichTextObject = {
+      ...(before ?? { id: crypto.randomUUID(), locked: false, zIndex: scene.nextZIndex(),
+        transform: [1, 0, 0, 1, draft.origin.x, draft.origin.y] as const, ...(parentId ? { parentId } : {}) }),
+      type: 'richText',
+      props: { source, color: draft.color, fontSize: draft.fontSize, ...layout },
     }
     applyChanges([{ before, after }])
+  }
+
+  function commitRichText(source: string, layout: RichLayout) {
+    const draft = richDraftRef.current
+    if (!draft) return
+    saveRichText(draft, source, layout)
+    closeRichEditor()
   }
 
   function visiblePlotDraft(board: BoardController): PlotDraft | undefined {
@@ -292,7 +297,7 @@ function Board() {
   function openPlotEditor(object?: PlotObject) {
     const board = controller.current
     if (!board || !documentRef.current || fileOperation.current ||
-      textDraftRef.current || equationDraftRef.current || plotDraftRef.current || quickGraphRef.current) return
+      richDraftRef.current || plotDraftRef.current || quickGraphRef.current) return
 
     const draft = object ? { object, initial: object.props, transform: object.transform } : visiblePlotDraft(board)
     if (!draft) return
@@ -333,7 +338,7 @@ function Board() {
   function openQuickGraph() {
     const board = controller.current
     if (!board || !documentRef.current || fileOperation.current ||
-      textDraftRef.current || equationDraftRef.current || plotDraftRef.current || quickGraphRef.current) return
+      richDraftRef.current || plotDraftRef.current || quickGraphRef.current) return
     const target = board.getSelection().find((object): object is PlotObject => object.type === 'plot')
     const draft = { target }
     quickGraphRef.current = draft
@@ -342,8 +347,7 @@ function Board() {
 
   function openSolidEditor(object?: SolidObject) {
     const board = controller.current
-    if (!board || !documentRef.current || fileOperation.current || textDraftRef.current ||
-      equationDraftRef.current || plotDraftRef.current || solidDraftRef.current || quickGraphRef.current ||
+    if (!board || !documentRef.current || fileOperation.current || richDraftRef.current || plotDraftRef.current || solidDraftRef.current || quickGraphRef.current ||
       presentingRef.current) return
     const { color, size: activeSize } = board.getStyle()
     const size = Math.min(24, activeSize)
@@ -448,7 +452,7 @@ function Board() {
       const after: EquationObject = {
         id: crypto.randomUUID(), type: 'equation', locked: false, zIndex: zIndex + index,
         transform: [scale, 0, 0, scale, x, y],
-        props: { latex: steps[index], color, fontSize, ...vector },
+        props: { latex: steps[index], color, fontSize, width: vector.width, height: vector.height, paths: vector.paths },
       }
       top += (vector.height + gap) * fit
       return { after }
@@ -463,14 +467,14 @@ function Board() {
   function chooseTool(next: BoardTool) {
     updatePointerEffect(null)
     useSettings.setState({ tool: next })
-    if (next === 'equation') controller.current?.startEquation()
+    if (next === 'equation') controller.current?.startRichEditor('equation')
   }
 
   function insertInstrument(kind: Exclude<InstrumentKind, 'compass'>) {
     const board = controller.current
     const scene = sceneRef.current
     if (!board || !scene || !documentRef.current || fileOperation.current ||
-      textDraftRef.current || equationDraftRef.current || plotDraftRef.current) return
+      richDraftRef.current || plotDraftRef.current) return
 
     const viewport = board.getViewport()
     const camera = board.getCamera()
@@ -489,7 +493,7 @@ function Board() {
   }
 
   function setPresentation(enabled: boolean, focusBoard = true) {
-    if (enabled && (textDraftRef.current || equationDraftRef.current || plotDraftRef.current || solidDraftRef.current || quickGraphRef.current)) {
+    if (enabled && (richDraftRef.current || plotDraftRef.current || solidDraftRef.current || quickGraphRef.current)) {
       setMessage('Confirme ou cancele a edição antes de apresentar.')
       return
     }
@@ -509,44 +513,6 @@ function Board() {
 
   function togglePointerEffect(next: NonNullable<PointerEffect>) {
     updatePointerEffect(pointerEffectRef.current === next ? null : next)
-  }
-
-  function closeTextEditor() {
-    textDraftRef.current = null
-    setTextDraft(null)
-  }
-
-  function commitText(text: string) {
-    const draft = textDraftRef.current
-    const scene = sceneRef.current
-    if (!draft || !scene) return
-    closeTextEditor()
-    const before = draft.object
-    if (before && scene.get(before.id) !== before) return
-    if (before?.props.text === text) return
-    if (!text.trim()) {
-      if (before) applyChanges([{ before }])
-      return
-    }
-
-    const context = confirmedCanvas.current?.getContext('2d')
-    const parentId = draft.parentId && scene.get(draft.parentId)?.type === 'pdfPage' ? draft.parentId : undefined
-    let dimensions
-    if (context) {
-      context.save()
-      context.font = `${draft.fontSize}px Arial, sans-serif`
-      dimensions = textBoxDimensions(text, draft.fontSize, (line) => context.measureText(line).width)
-      context.restore()
-    } else {
-      dimensions = textBoxDimensions(text, draft.fontSize, (line) => line.length * draft.fontSize * 0.6)
-    }
-    const after: TextObject = {
-      ...(before ?? { id: crypto.randomUUID(), type: 'text', locked: false, zIndex: scene.nextZIndex(),
-        transform: [1, 0, 0, 1, draft.origin.x, draft.origin.y] as const,
-        ...(parentId ? { parentId } : {}) }),
-      props: { text, color: draft.color, fontSize: draft.fontSize, ...dimensions },
-    }
-    applyChanges([{ before, after }])
   }
 
   function setFrameActive(id: string | null) {
@@ -731,7 +697,7 @@ function Board() {
     const board = controller.current
     const doc = documentRef.current
     if (!board || !doc || fileOperation.current || newBoardOpenRef.current || presentingRef.current ||
-      textDraftRef.current || equationDraftRef.current || plotDraftRef.current || quickGraphRef.current) return
+      richDraftRef.current || plotDraftRef.current || quickGraphRef.current) return
     if (fileMenu.current) fileMenu.current.open = false
     board.finishDocumentInput()
     if (newBoardNeedsConfirmation(doc.portable())) showNewBoard(true)
@@ -917,8 +883,7 @@ function Board() {
       onBackgroundFrame: (metrics) => benchmark?.recordBackground(metrics),
       onInkFrame: (metrics) => benchmark?.recordInk(metrics),
       onSelectionChange: setSelection,
-      onTextEdit: openTextEditor,
-      onEquationEdit: openEquationEditor,
+      onRichEdit: openRichEditor,
       onPlotEdit: openPlotEditor,
       onSolidEdit: openSolidEditor,
       onCompassStepChange: setCompassStep,
@@ -976,7 +941,7 @@ function Board() {
 
     function handleShortcut(event: KeyboardEvent) {
       const target = event.target
-      if (event.defaultPrevented || shortcutsOpenRef.current || plotDraftRef.current || solidDraftRef.current || quickGraphRef.current ||
+      if (event.defaultPrevented || shortcutsOpenRef.current || richDraftRef.current || plotDraftRef.current || solidDraftRef.current || quickGraphRef.current ||
         newBoardOpenRef.current || resetPending.current) return
 
       const action = findShortcut(event, 'board')
@@ -987,6 +952,7 @@ function Board() {
       const toolShortcut = [...tools, ...shapeTools, ...compassTools].find(({ id }) => action === `tool-${id}`)
       if (toolShortcut) {
         chooseTool(toolShortcut.id)
+        if (toolShortcut.id === 'text') board.startRichEditor('text')
         event.preventDefault()
         return
       }
@@ -1005,6 +971,7 @@ function Board() {
         case 'new-board': if (presentingRef.current) return; requestNewBoard(); break
         case 'open-board': openFile(); break
         case 'duplicate': if (!hasSelection) return; board.duplicateSelection(); break
+        case 'insert-link': board.startRichEditor('link'); break
         case 'copy': if (!hasSelection) return; copySelection(); break
         case 'cut': if (!hasSelection) return; copySelection(true); break
         case 'nudge-left': if (!hasSelection) return; board.moveSelection(-8, 0); break
@@ -1081,6 +1048,24 @@ function Board() {
       if (isTextEntry(event.target)) return
       const files = Array.from(event.clipboardData?.files ?? [])
       if (files.length) { event.preventDefault(); importAssets(files); return }
+      const source = pastedRichText(event.clipboardData?.getData('text/plain') ||
+        event.clipboardData?.getData('text/uri-list') || '')
+      if (source && !richDraftRef.current && !presentingRef.current) {
+        event.preventDefault()
+        if (source.length > MAX_RICH_SOURCE) { setMessage('O texto colado é longo demais.'); return }
+        const draft = makeRichDraft({ ...board.contentPlacement(), mode: 'text' })
+        if (!draft) return
+        const doc = documentRef.current
+        fileOperation.current = true
+        void layoutRichText(source, draft.fontSize, measureRichText).then((layout) => {
+          fileOperation.current = false
+          if (documentRef.current === doc) saveRichText(draft, source, layout)
+        }).catch(() => {
+          fileOperation.current = false
+          setMessage('Não foi possível colar o hiperlink.')
+        })
+        return
+      }
       board.pasteSelection()
     }
 
@@ -1207,6 +1192,12 @@ function Board() {
         <details className="file-menu">
           <summary title="Ações da seleção">Editar</summary>
           <div className="file-actions">
+            <button type="button" disabled={!isReady || fileBusy} aria-keyshortcuts={shortcutAria('insert-link')}
+              title={shortcutLabel('insert-link')} onClick={(event) => {
+                const menu = event.currentTarget.closest('details')
+                if (menu) menu.open = false
+                controller.current?.startRichEditor('link')
+              }}>Inserir ou editar link</button>
             <button type="button" disabled={!selection.length} onClick={() => copySelection()} title={shortcutLabel('copy')}>Copiar</button>
             <button type="button" disabled={!selection.length} onClick={() => copySelection(true)} title={shortcutLabel('cut')}>Recortar</button>
             <button type="button" onClick={() => controller.current?.pasteSelection()} title={shortcutLabel('paste')}>Colar seleção</button>
@@ -1281,10 +1272,9 @@ function Board() {
           <canvas ref={confirmedCanvas} aria-hidden="true" />
           <canvas ref={liveCanvas} className="live-surface" data-tool={tool}
             aria-label="Lousa interativa" tabIndex={0} />
-          {textDraft && <TextEditor initialText={textDraft.object?.props.text ?? ''} position={textDraft.position}
-            onCommit={commitText} onCancel={() => { closeTextEditor(); liveCanvas.current?.focus() }} />}
-          {equationDraft && <EquationEditor initialSource={equationDraft.object?.props.latex ?? ''} position={equationDraft.position}
-            fontSize={equationDraft.fontSize} color={equationDraft.color} onInsert={commitEquation} onCancel={closeEquationEditor} />}
+          {richDraft && <RichTextEditor initial={richDraft.initial} caret={richDraft.caret} startLink={richDraft.startLink}
+            editing={Boolean(richDraft.object)} position={richDraft.position} fontSize={richDraft.fontSize} color={richDraft.color}
+            measure={measureRichText} onSave={commitRichText} onCancel={closeRichEditor} />}
         </section>
       </div>
 

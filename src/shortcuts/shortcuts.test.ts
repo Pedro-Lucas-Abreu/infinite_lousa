@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { latexExpansions, latexReplacements } from '../equations/editing'
+import { textSymbols } from '../richtext/source'
 import { filterShortcuts } from './filter'
 import { acceptsPointer, findShortcut, keyMatches, pointerButtons, pointerConstrained, shortcutAria, shortcutLabel, shortcuts,
-  shouldExtendSelection, shouldStartPan, shouldZoomWithWheel, type KeyBinding, type ShortcutEvent, type ShortcutScope } from './index'
+  shouldExtendSelection, shouldOpenLink, shouldStartPan, shouldZoomWithWheel, type KeyBinding, type ShortcutEvent, type ShortcutScope } from './index'
 
 const event = (key: string, overrides: Partial<ShortcutEvent> = {}): ShortcutEvent => ({
   key, code: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false, ...overrides,
@@ -36,7 +37,7 @@ test('shortcuts have unique IDs and unambiguous key combinations within each con
   assert.deepEqual(new Set(shortcuts.map(({ category }) => category)),
     new Set(['Ferramentas', 'Lousa', 'PDF e quadros', 'Equações', 'Edição']))
 
-  const scopes: ShortcutScope[] = ['board', 'controller', 'text', 'equation', 'panel', 'plot', 'quick-graph', 'calculator', 'bhaskara', 'new-board']
+  const scopes: ShortcutScope[] = [...new Set(shortcuts.map(({ scope }) => scope))]
   const probes = shortcuts.flatMap(({ bindings }) => bindings.map((binding) => example(binding)))
   for (const sample of probes) {
     for (const ctrlKey of [false, true]) for (const metaKey of [false, true]) {
@@ -60,11 +61,11 @@ test('shortcuts have unique IDs and unambiguous key combinations within each con
 
 test('native paste and multiline typing are left to the browser, and composed keys are ignored', () => {
   assert.equal(findShortcut(event('v', { ctrlKey: true }), 'board'), undefined)
-  assert.equal(findShortcut(event('Enter', { shiftKey: true }), 'text'), undefined)
-  assert.equal(findShortcut(event('Enter', { isComposing: true }), 'equation'), undefined)
+  assert.equal(findShortcut(event('Enter', { shiftKey: true }), 'rich-text'), undefined)
+  assert.equal(findShortcut(event('Enter', { isComposing: true }), 'rich-text'), undefined)
   assert.equal(findShortcut(event('?', { defaultPrevented: true, shiftKey: true }), 'board'), undefined)
   assert.equal(findShortcut(event('x', { code: 'KeyX', ctrlKey: true, altKey: true }), 'controller'), undefined)
-  assert.equal(findShortcut(event('F', { shiftKey: true }), 'equation'), undefined)
+  assert.equal(findShortcut(event('F', { shiftKey: true }), 'rich-text'), undefined)
   assert.equal(shortcutLabel('copy'), 'Ctrl+C')
   assert.equal(shortcutAria('copy'), 'Control+C Meta+C')
   assert.equal(shortcutLabel('open-shortcuts'), '? / Shift+/')
@@ -88,9 +89,15 @@ test('the equation panel lists every implemented template and automatic symbol',
     assert.ok(row.equation.preview)
     assert.ok(row.action && row.action !== latex)
     assert.deepEqual(row.keys, [symbol])
-    assert.equal(findShortcut(event(symbol.at(-1)!), 'equation'), 'equation-typing')
+    assert.equal(findShortcut(event(symbol.at(-1)!), 'rich-text'), 'rich-typing')
   }
-  assert.deepEqual(shortcuts.find(({ id }) => id === 'equation-typing')?.keys, ['^', '_', '{', '}'])
+  assert.deepEqual(shortcuts.find(({ id }) => id === 'rich-typing')?.keys, ['^', '_', '{', '}'])
+  for (const [token, { symbol }] of Object.entries(textSymbols)) {
+    const row = shortcuts.find(({ id }) => id === `text-symbol-${token}`)
+    assert.equal(row?.equation?.mode, 'unicode')
+    assert.equal(row?.equation?.preview, symbol)
+    assert.deepEqual(row?.keys, [`${token} + Tab`])
+  }
 })
 
 test('shortcut search finds Portuguese names, symbols, LaTeX and input triggers', () => {
@@ -104,10 +111,10 @@ test('shortcut search finds Portuguese names, symbols, LaTeX and input triggers'
     assert.ok(matches.includes('equation-template-leq'), query)
     assert.ok(matches.includes('equation-symbol-<='), query)
   }
-  assert.deepEqual(filterShortcuts('  FRACAO  ').map(({ id }) => id), ['equation-template-frac'])
+  assert.deepEqual(filterShortcuts('  FRACAO  ').map(({ id }) => id), ['text-symbol-frac', 'equation-template-frac'])
   assert.deepEqual(filterShortcuts('<= menor ou igual').map(({ id }) => id), ['equation-symbol-<='])
-  assert.deepEqual(filterShortcuts('deg + Tab').map(({ id }) => id), ['equation-template-deg'])
-  assert.deepEqual(filterShortcuts('≠').map(({ id }) => id), ['equation-template-neq', 'equation-symbol-!='])
+  assert.deepEqual(filterShortcuts('deg + Tab').map(({ id }) => id), ['text-symbol-deg', 'equation-template-deg'])
+  assert.deepEqual(filterShortcuts('≠').map(({ id }) => id), ['text-symbol-neq', 'equation-template-neq', 'equation-symbol-!='])
 })
 
 test('pointer dispatch follows the documented controls', () => {
@@ -120,12 +127,15 @@ test('pointer dispatch follows the documented controls', () => {
   assert.equal(pointerConstrained({ shiftKey: true }), true)
   assert.equal(shouldExtendSelection({ button: pointerButtons.primary, shiftKey: true }), true)
   assert.equal(acceptsPointer('finish-polygon', pointerButtons.primary), true)
-  assert.equal(acceptsPointer('edit-equation', pointerButtons.secondary), false)
+  assert.equal(acceptsPointer('edit-text', pointerButtons.secondary), false)
+  assert.equal(shouldOpenLink(pointerButtons.primary, true, false), true)
+  assert.equal(shouldOpenLink(pointerButtons.primary, false, true), true)
+  assert.equal(shouldOpenLink(pointerButtons.primary, false, false), false)
+  assert.equal(shouldOpenLink(pointerButtons.secondary, true, true), false)
 })
 
 test('keyboard handlers dispatch registry actions instead of comparing raw keys', () => {
-  const handlers = ['src/main.tsx', 'src/canvas/controller.ts', 'src/ui/text-editor.tsx',
-    'src/ui/equation-editor.tsx', 'src/ui/shortcuts-panel.tsx', 'src/ui/plot-editor.tsx', 'src/ui/quick-graph.tsx',
+  const handlers = ['src/main.tsx', 'src/canvas/controller.ts', 'src/ui/rich-text-editor.tsx', 'src/ui/shortcuts-panel.tsx', 'src/ui/plot-editor.tsx', 'src/ui/quick-graph.tsx',
     'src/ui/calculator.tsx', 'src/ui/bhaskara.tsx', 'src/ui/new-board-dialog.tsx', 'src/ui/solid-editor.tsx']
   const rawDispatch = /\b(?:event|nativeEvent)\.(?:key|code)(?:\.toLowerCase\(\)|\s*[!=]==?)|\bswitch\s*\(\s*(?:event|nativeEvent)\.(?:key|code)\s*\)/
   for (const file of handlers) {

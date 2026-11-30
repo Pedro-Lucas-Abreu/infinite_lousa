@@ -9,6 +9,8 @@ import { instrumentDimensions } from "../instruments/geometry";
 import { DEFAULT_PLOT_SETTINGS } from "../plot/geometry";
 import { alignPlotAxes } from "../plot/object";
 import { defaultSolid, projectSolid } from "../solids/geometry";
+import { layoutRichText } from "../richtext/layout";
+import type { RichTextObject } from "../core/types";
 import { type PortableBoard, readArchive, writeArchive } from "./archive";
 import { BoardDocument } from "./store";
 
@@ -49,6 +51,25 @@ function view(buffer: Uint8Array): DataView {
 }
 
 describe("portable .board", () => {
+  it("round-trips mixed text, vector geometry and links alongside old text and equations", async () => {
+    const source = "π e $\\frac{1}{2}$ [Exercícios](https://example.com/)";
+    const layout = await layoutRichText(source, 20, (text) => text.length * 10);
+    const rich: RichTextObject = { id: "rich", type: "richText", zIndex: 3, locked: false, transform: page.transform,
+      parentId: page.id, props: { ...layout, source, color: "#192038", fontSize: 20 } };
+    const text: TextObject = { id: "old-text", type: "text", zIndex: 1, locked: false, transform: page.transform,
+      props: { text: "$ antigo", width: 90, height: 25, color: "#192038", fontSize: 20 } };
+    const math = layout.runs.find((run) => run.kind === "math");
+    assert.ok(math);
+    const equation: EquationObject = { id: "old-equation", type: "equation", zIndex: 2, locked: false,
+      transform: page.transform, props: { latex: "\\pi", width: math.width, height: math.height,
+        paths: math.paths, color: "#192038", fontSize: 20 } };
+    const board: PortableBoard = { ...fixture, scene: { version: 1, objects: [page, text, equation, rich] } };
+    assert.deepEqual(readArchive(writeArchive(board)), board);
+    const runs = layout.runs.map((run) => run.url ? { ...run, url: "javascript:alert(1)" } : run);
+    assert.throws(() => writeArchive({ ...board, scene: { version: 1, objects: [{ ...rich, parentId: undefined,
+      props: { ...rich.props, runs } }] } }), /Invalid rich text hyperlink/);
+  });
+
   it("round-trips local geometry and original asset bytes", () => {
     assert.deepEqual(readArchive(writeArchive(fixture)), fixture);
     assert.deepEqual(readArchive(zipSync(entries(), { level: 0 })), fixture);

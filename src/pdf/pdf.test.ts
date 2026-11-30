@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import test from "node:test";
 import {
   decodePDFRawStream, degrees, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber,
-  PDFRawStream, rgb, StandardFonts,
+  PDFRawStream, PDFString, rgb, StandardFonts,
 } from "@cantoo/pdf-lib";
 import { shapeArcPoints } from "../core/shapes";
 import { createStroke } from "../core/stroke";
@@ -15,9 +15,43 @@ import { sourceGeometry } from "./source";
 import { renderEquation } from "../equations/render";
 import { DEFAULT_PLOT_SETTINGS } from "../plot/geometry";
 import { defaultSolid, projectSolid } from "../solids/geometry";
+import { layoutRichText } from "../richtext/layout";
+import type { RichTextObject } from "../core/types";
 
 const decoder = new TextDecoder("latin1");
 const unchanged = [1, 0, 0, 1, 0, 0] as const;
+
+test("exports Unicode math and LaTeX as vectors and preserves rotated link annotations within frames", async () => {
+  const source = "Preço R$ 40 e π. $\\frac{1}{2}$ [Aula](https://example.org/exercícios)";
+  const layout = await layoutRichText(source, 20, (text) => text.length * 10);
+  const rich: RichTextObject = { id: "rich", type: "richText", transform: [0, 1.5, -2, 0, 130, 20], locked: false,
+    zIndex: 1, props: { ...layout, source, color: "#192038", fontSize: 20 } };
+  const full: FrameObject = { id: "full", type: "frame", transform: unchanged, zIndex: 2, locked: false,
+    props: { width: 160, height: 900, name: "Show", order: 1 } };
+  const cropped: FrameObject = { ...full, id: "cropped", props: { ...full.props, height: 90, order: 2 } };
+  const { bytes, fallbackTexts } = await exportPdf({ scene: { version: 1, objects: [rich, full, cropped] }, assets: [] },
+    { scope: "frames" });
+  assert.equal(fallbackTexts, 0);
+  const reopened = await PDFDocument.load(bytes);
+  assert.equal(reopened.getPageCount(), 2);
+  const annots = reopened.getPage(0).node.Annots();
+  assert.equal(annots?.size(), 1);
+  const link = annots!.lookup(0, PDFDict);
+  assert.equal(link.lookup(PDFName.of("Subtype"), PDFName).asString(), "/Link");
+  const action = link.lookup(PDFName.of("A"), PDFDict);
+  assert.equal(action.lookup(PDFName.of("S"), PDFName).asString(), "/URI");
+  assert.equal(action.lookup(PDFName.of("URI"), PDFString).decodeText(), "https://example.org/exerc%C3%ADcios");
+  assert.equal(link.lookup(PDFName.of("QuadPoints"), PDFArray).size(), 8);
+  const rect = link.lookup(PDFName.of("Rect"), PDFArray).asRectangle();
+  assert.equal(rect.width, 50);
+  assert.equal(rect.height, 60);
+  assert.equal(reopened.getPage(1).node.Annots()?.size() ?? 0, 0);
+  const content = pageStreams(reopened, 0);
+  assert.match(content, / Tj\b/);
+  assert.match(content, / c\s/);
+  assert.match(content, /0 1\.5 -2 0 130 20 cm/);
+  assert.doesNotMatch(content, /\sDo\b/);
+});
 
 function streamText(stream: PDFRawStream): string {
   return decoder.decode(decodePDFRawStream(stream).decode());

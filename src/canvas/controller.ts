@@ -3,13 +3,14 @@ import { objectBounds, type Scene } from '../core/scene'
 import { shapeArcPoints } from '../core/shapes'
 import { StrokeInput, type StrokeRoute } from '../core/stroke'
 import type { Affine, BoardChange, BoardObject, Bounds, Camera, EquationObject, FrameObject, InstrumentObject, PlotObject,
-  Point, ShapeKind, ShapeObject, SolidObject, Stroke, StrokePoint, TextObject, Viewport } from '../core/types'
+  Point, RichTextObject, ShapeKind, ShapeObject, SolidObject, Stroke, StrokePoint, TextObject, Viewport } from '../core/types'
 import { compassFeet, instrumentDimensions } from '../instruments/geometry'
 import { compassAngle, compassRadius, compassTransform, measureProtractor, sweepCompass, worldProtractorCenter,
   type CompassSweep } from '../instruments/gesture'
 import { projectSolidPoint, segmentEntersSolid, solidBoundary, traceAroundSolids, type SolidBoundary } from '../instruments/solids'
 import { acceptsPointer, findShortcut, ignoresSolidInstruments, pointerButtons, pointerConstrained, secondaryButtonMask,
-  shouldExtendSelection, shouldStartPan, shouldZoomWithWheel } from '../shortcuts'
+  shouldExtendSelection, shouldOpenLink, shouldStartPan, shouldZoomWithWheel } from '../shortcuts'
+import { linkAtWorldPoint } from '../richtext/links'
 import { boundsFromPoints, expandBounds, fittingFrame, hitInk, hitObject, multiplyTransforms, rectanglePoints,
   regionIntersects, selectionHandles, transformPoint } from './geometry'
 import { CanvasRenderer, type BackgroundFrameMetrics, type BoardBackground, type CanvasOverlay,
@@ -35,12 +36,10 @@ interface EditorPosition {
   parentId?: string
 }
 
-export interface TextEditRequest extends EditorPosition {
-  object?: TextObject
-}
-
-export interface EquationEditRequest extends EditorPosition {
-  object?: EquationObject
+export type EditableText = TextObject | EquationObject | RichTextObject
+export interface RichEditRequest extends EditorPosition {
+  object?: EditableText
+  mode: 'text' | 'equation' | 'link'
 }
 
 export interface InkFrameMetrics {
@@ -61,8 +60,7 @@ export interface BoardControllerOptions {
   onChanges?: (changes: readonly BoardChange[]) => void
   onSelectionChange?: (objects: readonly BoardObject[]) => void
   getPageRaster?: GetPageRaster
-  onTextEdit?: (request: TextEditRequest) => void
-  onEquationEdit?: (request: EquationEditRequest) => void
+  onRichEdit?: (request: RichEditRequest) => void
   onPlotEdit?: (object: PlotObject) => void
   onSolidEdit?: (object: SolidObject) => void
   onCompassStepChange?: (step: 'radius' | 'sweep') => void
@@ -101,6 +99,7 @@ interface PanGesture {
   pointerId: number
   last: Point
   button: number
+  link?: { url: string; start: Point }
 }
 
 interface EraseGesture {
@@ -183,7 +182,16 @@ interface CompassSweepGesture {
 }
 
 type Gesture = InkGesture | PanGesture | EraseGesture | RegionGesture | TransformGesture | ShapeGesture | ClickGesture |
-  CompassRadiusGesture | CompassSweepGesture | ProtractorGesture
+  CompassRadiusGesture | CompassSweepGesture | ProtractorGesture | LinkGesture
+
+interface LinkGesture {
+  kind: 'link'
+  pointerId: number
+  start: Point
+  url: string
+  event: PointerEvent
+  tool: BoardTool
+}
 
 interface ProtractorGesture {
   kind: 'protractor'
@@ -382,10 +390,21 @@ export class BoardController {
     return this.renderer.viewport
   }
 
-  startEquation(): void {
+  startRichEditor(mode: RichEditRequest['mode']): void {
+    const selected = this.getSelection()
+    const object = selected.length === 1 ? selected[0] : undefined
+    if (mode === 'link' && object && (object.type === 'text' || object.type === 'equation' || object.type === 'richText')) {
+      this.editExisting(object, mode)
+      return
+    }
+    const position = this.contentPlacement()
+    this.options.onRichEdit?.({ ...position, mode })
+  }
+
+  contentPlacement(): EditorPosition {
     const screen = this.placementScreenPoint()
     const point = screenToWorld(screen, this.camera, this.renderer.viewport)
-    this.openNewEditor('equation', point, screen)
+    return { point, screen, parentId: this.pdfAt(point) }
   }
 
   getSelection(): readonly BoardObject[] {
@@ -765,10 +784,23 @@ export class BoardController {
 
     const tool = this.activeTool()
     const world = screenToWorld(point, this.camera, this.renderer.viewport)
-    const protractor = tool === 'pen' && !ignoresSolidInstruments(event) ? this.protractorAt(world) : undefined
+    const url = !this.pointerEffect && !this.spaceHeld && shouldOpenLink(event.button, event.ctrlKey, this.presentation)
+      ? this.urlAt(world) : undefined
     if (shouldStartPan(event.button, event.ctrlKey, this.spaceHeld, tool === 'hand')) {
-      this.gesture = { kind: 'pan', pointerId: event.pointerId, last: point, button: event.button }
-    } else if (this.pointerEffect) {
+      this.gesture = { kind: 'pan', pointerId: event.pointerId, last: point, button: event.button,
+        ...(url ? { link: { url, start: point } } : {}) }
+    } else if (url) {
+      this.gesture = { kind: 'link', pointerId: event.pointerId, url, start: point, event, tool }
+    } else {
+      this.beginToolGesture(tool, event, rect, world)
+    }
+    if (this.presentation || this.pointerEffect) this.refreshLive()
+    this.updateCursor()
+  }
+
+  private beginToolGesture(tool: BoardTool, event: PointerEvent, rect: DOMRect, world: Point): void {
+    const protractor = tool === 'pen' && !ignoresSolidInstruments(event) ? this.protractorAt(world) : undefined
+    if (this.pointerEffect) {
       this.refreshLive()
       return
     } else if (tool === 'erase') {
@@ -814,8 +846,6 @@ export class BoardController {
       this.enqueueSample(gesture, event, rect)
       this.gesture = gesture
     }
-    if (this.presentation || this.pointerEffect) this.refreshLive()
-    this.updateCursor()
   }
 
   private pointerMove = (event: PointerEvent): void => {
@@ -823,10 +853,17 @@ export class BoardController {
     if (this.presentation || this.pointerEffect || this.compassDraft) this.refreshLive()
     const hoverEraser = !this.gesture && !this.pointerEffect && this.activeTool() === 'erase' && event.pointerType !== 'touch'
     const hoverPolygon = !this.gesture && !this.pointerEffect && this.activeTool() === 'polygon' ? this.polygon : undefined
-    if (this.gesture?.pointerId !== event.pointerId && !this.touches.has(event.pointerId) && !hoverEraser && !hoverPolygon) return
+    const hoverLink = !this.gesture && !this.pointerEffect && (this.activeTool() === 'select' || this.activeTool() === 'lasso')
+    if (!hoverLink) this.options.liveCanvas.removeAttribute('title')
+    if (this.gesture?.pointerId !== event.pointerId && !this.touches.has(event.pointerId) && !hoverEraser && !hoverPolygon && !hoverLink) return
     const rect = this.options.liveCanvas.getBoundingClientRect()
     const point = eventPoint(event, rect)
     const world = screenToWorld(point, this.camera, this.renderer.viewport)
+    if (hoverLink) {
+      const address = this.urlAt(world)
+      if (address) this.options.liveCanvas.title = address
+      else this.options.liveCanvas.removeAttribute('title')
+    }
     if (hoverEraser) {
       this.eraserPoint = world
       this.refreshLive()
@@ -846,10 +883,23 @@ export class BoardController {
     }
 
     if (this.gesture?.pointerId !== event.pointerId) return
+    if (this.gesture.kind === 'link') {
+      const pending = this.gesture
+      if (distance(point, pending.start) >= 5) {
+        this.gesture = undefined
+        this.beginToolGesture(pending.tool, pending.event, rect, screenToWorld(pending.start, this.camera, this.renderer.viewport))
+        this.pointerMove(event)
+      }
+      return
+    }
     if (this.gesture.kind === 'pan') {
       if (this.gesture.button === pointerButtons.secondary && (event.buttons & secondaryButtonMask) === 0) {
         this.endRightPan()
         return
+      }
+      if (this.gesture.link) {
+        if (distance(point, this.gesture.link.start) < 5) return
+        this.gesture.link = undefined
       }
       const previous = this.gesture.last
       this.gesture.last = point
@@ -960,11 +1010,18 @@ export class BoardController {
         else {
           const requested = gesture.kind === 'equationClick' ? 'equation' : 'text'
           const object = this.editableAt(world)
-          if (object?.type === requested) this.editExisting(object)
+          if (object && (object.type === 'text' || object.type === 'equation' || object.type === 'richText')) this.editExisting(object)
           else this.openNewEditor(requested, world, screen)
         }
       }
-    } else if (gesture.kind !== 'pan') {
+    } else if (gesture.kind === 'pan' || gesture.kind === 'link') {
+      const link = gesture.kind === 'pan' ? gesture.link : gesture
+      if (link && distance(screen, link.start) < 5 && this.urlAt(world) === link.url) {
+        window.open(link.url, '_blank', 'noopener,noreferrer')
+      } else if (gesture.kind === 'pan' && link && distance(screen, link.start) >= 5) {
+        this.setCamera(panBy(this.camera, screen.x - gesture.last.x, screen.y - gesture.last.y))
+      }
+    } else {
       this.updateEdit(gesture, world, pointerConstrained(event))
       this.commitEdit(gesture)
     }
@@ -1011,7 +1068,7 @@ export class BoardController {
   }
 
   private doubleClick = (event: MouseEvent): void => {
-    if (event.button !== pointerButtons.primary || this.pointerEffect) return
+    if (event.button !== pointerButtons.primary || this.pointerEffect || event.ctrlKey || this.presentation) return
     const tool = this.activeTool()
     if (tool === 'polygon') {
       if (acceptsPointer('finish-polygon', event.button)) this.finishPolygon()
@@ -1024,8 +1081,7 @@ export class BoardController {
       if (guide) return
       const object = this.editableAt(world)
       if (!object) return
-      const action = object.type === 'equation' ? 'edit-equation'
-        : object.type === 'plot' ? 'edit-plot' : object.type === 'solid' ? 'edit-solid' : 'edit-text'
+      const action = object.type === 'plot' ? 'edit-plot' : object.type === 'solid' ? 'edit-solid' : 'edit-text'
       if (acceptsPointer(action, event.button)) this.editExisting(object)
     }
   }
@@ -1292,18 +1348,19 @@ export class BoardController {
     this.refreshLive()
   }
 
-  private editableAt(point: Point): TextObject | EquationObject | PlotObject | SolidObject | undefined {
+  private editableAt(point: Point): EditableText | PlotObject | SolidObject | undefined {
     const candidates = this.options.scene.search(boundsFromPoints([point]))
     for (let i = candidates.length - 1; i >= 0; i--) {
       const candidate = candidates[i]!
-      if ((candidate.type === 'text' || candidate.type === 'equation' || candidate.type === 'plot' || candidate.type === 'solid') &&
+      if ((candidate.type === 'text' || candidate.type === 'equation' || candidate.type === 'richText' ||
+        candidate.type === 'plot' || candidate.type === 'solid') &&
         !candidate.locked && hitObject(candidate, point, 0)) return candidate
       if (candidate.type === 'pdfPage' && hitObject(candidate, point, 0)) break
     }
     return undefined
   }
 
-  private editExisting(object: TextObject | EquationObject | PlotObject | SolidObject): void {
+  private editExisting(object: EditableText | PlotObject | SolidObject, mode?: RichEditRequest['mode']): void {
     if (object.type === 'solid') {
       this.options.onSolidEdit?.(object)
       return
@@ -1314,15 +1371,21 @@ export class BoardController {
     }
     const point = { x: object.transform[4], y: object.transform[5] }
     const screen = worldToScreen(point, this.camera, this.renderer.viewport)
-    if (object.type === 'equation') this.options.onEquationEdit?.({ point, screen, object })
-    else this.options.onTextEdit?.({ point, screen, object })
+    this.options.onRichEdit?.({ point, screen, object, mode: mode ?? (object.type === 'equation' ? 'equation' : 'text') })
   }
 
   private openNewEditor(type: 'text' | 'equation', point: Point, screen: Point): void {
-    const notify = type === 'equation' ? this.options.onEquationEdit : this.options.onTextEdit
-    if (!notify) return
     const parentId = this.pdfAt(point)
-    notify({ point, screen, ...(parentId ? { parentId } : {}) })
+    this.options.onRichEdit?.({ point, screen, parentId, mode: type })
+  }
+
+  private urlAt(point: Point): string | undefined {
+    const candidates = this.options.scene.search(boundsFromPoints([point]))
+    if (candidates.some((object) => object.type === 'instrument' && hitObject(object, point, 0))) return
+    for (const object of candidates.slice().reverse()) {
+      if (object.type === 'frame' || !hitObject(object, point, 0)) continue
+      return object.type === 'richText' ? linkAtWorldPoint(object, point) : undefined
+    }
   }
 
   private pdfAt(point: Point): string | undefined {

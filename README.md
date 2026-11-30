@@ -24,8 +24,10 @@ Pressione **?** ou abra **Arquivo → Atalhos** para consultar a lista completa,
 | Selecionar | `V` retângulo, `B` laço, `Ctrl+A` para todos os objetos destravados e `Esc` para limpar |
 | Transformar seleção | Arraste a seleção ou seus puxadores. Use `Alt` + setas para mover, `Alt` + `+` ou `−` para redimensionar e `R` / `Shift+R` para girar |
 | Copiar, recortar, colar, duplicar e excluir | `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Ctrl+D` e `Delete` |
-| Inserir e editar texto | `T` e clique na lousa. Dê duplo clique em um texto com **Texto** ou **Seleção** para editar. `Enter` confirma, `Shift+Enter` insere nova linha e `Esc` cancela |
-| Inserir e editar equação | `Q` abre o editor LaTeX no ponteiro ou no centro da lousa. `Enter` insere. Com **Seleção**, dê duplo clique na equação para reabrir o código |
+| Inserir texto e fórmulas | `T` abre o editor para texto. `Q` abre o mesmo editor com o cursor entre os delimitadores de uma fórmula destacada. `Enter` confirma, `Shift+Enter` insere nova linha e `Esc` cancela |
+| Editar texto ou fórmula existente | Dê duplo clique com **Seleção** ou **Laço** |
+| Inserir, editar ou remover hiperlink | Cole uma URL HTTP ou HTTPS na lousa ou no editor. Use `Ctrl+K` ou **Editar → Inserir ou editar link**. No editor, coloque o cursor no link para editar ou remover |
+| Abrir um hiperlink em nova aba | `Ctrl` + clique. No modo apresentação, basta clicar. Em **Seleção**, passe o ponteiro para ver o endereço |
 | Desenhar formas | `L` linha, `A` seta, `W` retângulo, `O` elipse e `C` polígono. Arraste para desenhar. No polígono, clique nos vértices e confirme com `Enter` ou duplo clique |
 | Inserir e editar plano cartesiano | `F2` ou **Formas → Plano cartesiano** para inserir. Com **Seleção** ou **Laço**, dê duplo clique para editar |
 | Inserir e editar sólido geométrico | **Sólido** ou `Alt+Shift+G` para inserir. Com **Seleção** ou **Laço**, dê duplo clique para editar |
@@ -52,7 +54,9 @@ Pressione **?** ou abra **Arquivo → Atalhos** para consultar a lista completa,
 | Exportar | `Y` para PDF por quadros, `Shift+Y` para PDF de todo o conteúdo e `J` para PNG do quadro atual |
 | Apresentar | `F` alterna a apresentação. Mova o ponteiro até a borda superior para mostrar a faixa de controles. `K` ativa o laser e `S` o spotlight |
 
-Experimente `2x = 10`, `x_1^2`, `\frac{1}{2}`, `\sqrt{x}`, `\sqrt[3]{x}` e `\log x + \ln x`. Para letras gregas e símbolos, use por exemplo `\alpha`, `\le`, `\ge`, `\ne`, `\pm` e `\infty`. A equação usa a cor ativa ao ser inserida e permanece vetorial na lousa e no PDF.
+No editor, escreva `A área é $A = \pi r^2$.` para colocar a fórmula no meio da frase ou `$$\frac{1}{2}$$` para destacá-la em outra linha. **Símbolos** abre a busca por nome, atalho ou caractere. Digite, por exemplo, `pi`, `Delta`, `sqrt` ou `leq` e pressione **Tab** para inserir π, Δ, √ ou ≤ no texto. Dentro de uma fórmula, **Tab** expande comandos LaTeX, como `frac`, e avança entre seus campos. Valores como `R$ 50` permanecem texto. Use `\$` para escrever um cifrão literal em outros casos.
+
+Links usam texto azul sublinhado. Para associar um endereço a um trecho, selecione o trecho no editor e pressione **Ctrl+K**. Para revisar um link existente, ponha o cursor em seu rótulo ou código e abra **Link**. A lousa e a prévia funcionam offline. O acesso ao site depende do endereço. Ao exportar, as fórmulas e os símbolos matemáticos do menu ficam em vetor, e os links no PDF ficam clicáveis. O PNG preserva cores e sublinhados.
 
 Em um plano cartesiano, ajuste os limites dos eixos, o passo e a proporção 1:1. Use **Adicionar função** para desenhar várias curvas, cada uma com sua cor. A ajuda no editor descreve a sintaxe. Exemplos incluem `2x+1`, `0,5x^2`, `2^x`, `sqrt(x)`, `abs(x)`, `1/x` e `sin(x)`. Use vírgula ou ponto como separador decimal. `log(x)` usa base 10, `ln(x)` usa base natural e as funções trigonométricas usam radianos.
 
@@ -77,12 +81,14 @@ Um `.board` é um ZIP de um único volume com entradas Store (0) ou Deflate (8).
 | Entrada | Conteúdo |
 | --- | --- |
 | `manifest.json` | Objeto com `format: "board"`, `version: 1`, `scenePath: "scene.json"` e `assets`. Cada item em `assets` tem `id`, `path: "assets/<id>"`, `mime` e `size` em bytes. Use `assets: []` quando a lousa não tiver arquivos incorporados. |
-| `scene.json` | Objeto com `version: 1` e lista `objects`. Aceita traços, imagens, páginas PDF, quadros, texto, formas, equações, planos cartesianos, instrumentos e sólidos. Arquivos anteriores continuam legíveis. |
+| `scene.json` | Objeto com `version: 1` e lista `objects`. Aceita traços, imagens, páginas PDF, quadros, texto, formas, equações, planos cartesianos, instrumentos, sólidos e texto matemático. Arquivos anteriores continuam legíveis. |
 | `assets/<id>` | Bytes do PDF ou da imagem catalogados no manifesto. |
 
 `image` e `pdfPage` usam `props` com `width`, `height` e `assetId`. `pdfPage` também tem `pageIndex` a partir de zero. `frame` usa `width`, `height`, `name` e `order`. Traços e quadros podem ter `parentId` com o ID de uma página PDF. Traços têm `brush.opacity` opcional para marca-texto.
 
 Uma `equation` guarda o `latex` editável, `width`, `height`, `fontSize`, `color` e `paths`. Cada caminho contém os comandos SVG em `d` e sua transformação afim local. As prévias, o cursor e os efeitos de apresentação não fazem parte do arquivo.
+
+Um `richText` guarda `source` editável, `width`, `height`, `color`, `fontSize` e uma lista `runs` com as caixas e posições de cada trecho. Um trecho `text` tem `text` e `baseline`. Um trecho `math` tem caminhos SVG locais. Ambos aceitam `url` HTTP ou HTTPS. Objetos `text` e `equation` anteriores, incluindo os de Bhaskara, permanecem legíveis e usam o editor unificado quando abertos para edição.
 
 Um `plot` guarda `width`, `height`, `color`, `size`, `settings` com `xmin`, `xmax`, `ymin`, `ymax`, `step` e `lockAspect`, e uma lista `functions` com `expression` e `color` em cada item.
 

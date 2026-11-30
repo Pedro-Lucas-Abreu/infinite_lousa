@@ -1,5 +1,11 @@
 # Mudanças
 
+## Editor de texto matemático e hiperlinks
+
+- **T** abre o editor de texto e **Q** abre o mesmo editor com o cursor na fórmula. Digite `pi` + **Tab** para inserir **π** ou escolha pelo menu **Símbolos**. Misture texto com fórmulas entre `$...$` na linha ou `$$...$$` em uma linha própria e confira a prévia.
+- Cole um endereço HTTP ou HTTPS no editor ou na lousa para criar um link. Use **Ctrl+K** para dar um nome ao link, editar seu endereço ou removê-lo. Abra com **Ctrl+clique**, ou com um clique no modo apresentação.
+- As lousas antigas e as equações de Bhaskara abrem no novo editor. O PDF mantém a matemática em vetor e os links clicáveis. O PNG mantém a aparência.
+
 ## Correção dos instrumentos e sólidos geométricos
 
 - Passe a Caneta ou o Marca-texto rapidamente de um lado ao outro da régua, dos esquadros ou do transferidor. O traço acompanha o contorno e a tinta fica fora do corpo. Segure **Alt** para desenhar através do instrumento. Se dois instrumentos sobrepostos impedirem a conexão, pode haver uma interrupção no traço. **Ctrl+Z** desfaz o gesto inteiro.

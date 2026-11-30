@@ -1,11 +1,11 @@
 import {
-  drawEquationObject, drawInstrument, drawPlotObject, drawShape, drawSolid, drawTextObject, instrumentLineWidth, instrumentPaint,
+  drawEquationObject, drawInstrument, drawPlotObject, drawRichText, drawShape, drawSolid, drawTextObject, instrumentLineWidth, instrumentPaint,
   INSTRUMENT_BODY_OPACITY, PLOT_GRID_OPACITY, PLOT_GRID_WIDTH_RATIO, TEXT_LINE_HEIGHT,
 } from "../canvas/drawings";
 import { objectBounds, Scene } from "../core/scene";
 import { shapeArcSegments, shapeArrowHead } from "../core/shapes";
 import { strokeContours } from "../core/stroke";
-import type { Affine, Bounds, EquationObject, FrameObject, InstrumentObject, PageObject, PlotObject, Point, ShapeObject, SolidObject, Stroke, TextObject } from "../core/types";
+import type { Affine, Bounds, EquationObject, EquationPath, FrameObject, InstrumentObject, PageObject, PlotObject, Point, RichTextObject, ShapeObject, SolidObject, Stroke, TextObject } from "../core/types";
 import type { BoardAsset, PortableBoard } from "../documents/archive";
 import { getInstrumentGeometry, type InstrumentLabel } from "../instruments/geometry";
 import type { PDFDict, PDFDocument, PDFFont, PDFImage, PDFPage } from "@cantoo/pdf-lib";
@@ -14,6 +14,9 @@ import { getPlotGeometry, type PlotLine } from "../plot/geometry";
 import { assetBlob, openPdf, renderPdfPage } from "./runtime";
 import type { OriginalPage } from "./source";
 import { projectSolid, solidDash, SOLID_FILL_OPACITY } from "../solids/geometry";
+import { linkColor, linkUnderline, runBounds } from "../richtext/layout";
+import { pdfLinkBounds } from "../richtext/links";
+import { validatedUrl } from "../richtext/source";
 
 export interface ExportOptions {
   readonly scope?: "all" | "frames";
@@ -158,6 +161,8 @@ export async function exportPng(board: PortableBoard, options: ExportOptions = {
       else if (object.type === "shape") drawShape(context, object, contrastColor(object.props.color, options.background, object.parentId));
       else if (object.type === "text") drawTextObject(context, object, contrastColor(object.props.color, options.background, object.parentId));
       else if (object.type === "equation") drawEquationObject(context, object, contrastColor(object.props.color, options.background, object.parentId));
+      else if (object.type === "richText") drawRichText(context, object,
+        contrastColor(object.props.color, options.background, object.parentId), options.background === "#171e2d" && !object.parentId);
       else if (object.type === "plot") drawPlotObject(context, object, (color) => contrastColor(color, options.background, object.parentId));
       else if (object.type === "solid") drawSolid(context, object, contrastColor(object.props.color, options.background, object.parentId));
       else if (object.type === "instrument") drawInstrument(context, object, options.background === "#171e2d");
@@ -329,12 +334,61 @@ export async function exportPdf(board: PortableBoard, options: ExportOptions = {
   }
 
   function vectorEquation(page: PDFPage, object: EquationObject): void {
-    const color = pdf.rgb(...colorComponents(contrastColor(object.props.color, options.background, object.parentId)));
-    for (const path of object.props.paths) {
+    vectorMath(page, object.props.paths, contrastColor(object.props.color, options.background, object.parentId));
+  }
+
+  function vectorMath(page: PDFPage, paths: readonly EquationPath[], ink: string): void {
+    const color = pdf.rgb(...colorComponents(ink));
+    for (const path of paths) {
       pushTransform(page, path.transform);
       // drawSvgPath already flips Y. Cancel that flip inside the world transform.
       page.pushOperators(pdf.concatTransformationMatrix(1, 0, 0, -1, 0, 0));
       page.drawSvgPath(path.d, { x: 0, y: 0, color });
+      page.pushOperators(pdf.popGraphicsState());
+    }
+  }
+
+  async function vectorRichText(page: PDFPage, object: RichTextObject, region: Bounds, scale: number): Promise<void> {
+    const { fontSize, runs } = object.props;
+    const dark = options.background === "#171e2d" && !object.parentId;
+    const defaultInk = contrastColor(object.props.color, options.background, object.parentId);
+    const font = textFont ??= await output.embedFont(pdf.StandardFonts.Helvetica);
+    const characters = textCharacters ??= new Set(font.getCharacterSet());
+    for (const [index, run] of runs.entries()) {
+      const ink = run.url ? linkColor(dark) : defaultInk;
+      const rgb = colorComponents(ink);
+      pushTransform(page, [1, 0, 0, 1, run.x, run.y]);
+      if (run.kind === "math") vectorMath(page, run.paths, ink);
+      else if (run.width > 0) {
+        if (Array.from(run.text).every((char) => characters.has(char.codePointAt(0)!))) {
+          const pdfWidth = font.widthOfTextAtSize(run.text, fontSize);
+          if (pdfWidth > 0) {
+            page.pushOperators(pdf.pushGraphicsState(), pdf.concatTransformationMatrix(run.width / pdfWidth, 0, 0, -1, 0, 0));
+            page.drawText(run.text, { font, size: fontSize, color: pdf.rgb(...rgb), x: 0, y: -run.baseline });
+            page.pushOperators(pdf.popGraphicsState());
+          }
+        } else {
+          const key = `${object.id}/${index}`;
+          const raster = textRasters.get(key) ?? await embedTextRaster(output, {
+            ...object, type: "text", props: { text: run.text, width: run.width, height: run.height, fontSize, color: ink },
+          }, ink);
+          textRasters.set(key, raster);
+          page.pushOperators(pdf.pushGraphicsState(), pdf.concatTransformationMatrix(1, 0, 0, -1, 0, run.height));
+          page.drawImage(raster, { x: 0, y: 0, width: run.width, height: run.height });
+          page.pushOperators(pdf.popGraphicsState());
+        }
+      }
+      if (run.url) {
+        const { y, size } = linkUnderline(run, fontSize);
+        page.pushOperators(pdf.setFillingRgbColor(...rgb), pdf.rectangle(0, y, run.width, size), pdf.fill());
+        const url = validatedUrl(run.url);
+        const box = pdfLinkBounds(runBounds(run), object.transform, region, scale);
+        if (url && box) {
+          const annot = output.context.obj({ Type: "Annot", Subtype: "Link", Rect: box.rect, QuadPoints: box.quads,
+            Border: [0, 0, 0], A: { S: "URI", URI: pdf.PDFString.of(url.replace(/[\\()]/g, "\\$&")) } });
+          page.node.addAnnot(output.context.register(annot));
+        }
+      }
       page.pushOperators(pdf.popGraphicsState());
     }
   }
@@ -472,6 +526,7 @@ export async function exportPdf(board: PortableBoard, options: ExportOptions = {
         else if (object.type === "shape") vectorShape(page, object);
         else if (object.type === "text") await drawPdfText(page, object);
         else if (object.type === "equation") vectorEquation(page, object);
+        else if (object.type === "richText") await vectorRichText(page, object, region, scale);
         else if (object.type === "plot") await vectorPlot(page, object);
         else if (object.type === "solid") vectorSolid(page, object);
         else if (object.type === "instrument") await vectorInstrument(page, object);

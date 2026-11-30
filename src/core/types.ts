@@ -1,6 +1,7 @@
 import type { PlotFunction, PlotSettings } from "../plot/geometry";
 import type { InstrumentKind } from "../instruments/geometry";
 import type { SolidProps } from "../solids/geometry";
+import type { RichLayout } from "../richtext/layout";
 
 export interface Point {
   readonly x: number;
@@ -156,7 +157,13 @@ export interface SolidObject extends ObjectBase {
   readonly props: SolidProps;
 }
 
-export type BoardObject = Stroke | PageObject | FrameObject | TextObject | ShapeObject | EquationObject | PlotObject | InstrumentObject | SolidObject;
+export interface RichTextObject extends ObjectBase {
+  readonly type: "richText";
+  readonly parentId?: string;
+  readonly props: RichLayout & { readonly source: string; readonly color: string; readonly fontSize: number };
+}
+
+export type BoardObject = Stroke | PageObject | FrameObject | TextObject | ShapeObject | EquationObject | PlotObject | InstrumentObject | SolidObject | RichTextObject;
 
 export interface BoardChange {
   readonly before?: BoardObject;
