@@ -16,9 +16,12 @@ import type { BoardAsset, PortableBoard } from './documents/archive'
 import type { SaveStatus } from './documents/store'
 import type { PwaControls, PwaState } from './pwa/register'
 import { importPdf } from './pdf/import'
+import { deletePdfPageChanges, pdfPageNumber } from './pdf/page-deletion'
 import { PdfPagePreviews } from './pdf/preview'
 import { exportPdf, exportPng } from './pdf/export'
 import { ImagePreviews, importImage } from './ui/assets'
+import { cropImageAsset, type CropRect } from './ui/image-crop'
+import { ImageCropDialog } from './ui/image-crop-dialog'
 import { fitCamera, framesForPages } from './ui/frames'
 import { backgrounds, compassTools, initialFavorites, shapeTools, tools, Tools } from './ui/tools'
 import { RichTextEditor } from './ui/rich-text-editor'
@@ -165,6 +168,7 @@ function Board() {
   const frameName = useRef('')
   const createPdfFrames = useRef(true)
   const resetPreviews = useRef<(() => void) | null>(null)
+  const imageCropOpenRef = useRef(false)
   const richDraftRef = useRef<RichDraft | null>(null)
   const plotDraftRef = useRef<PlotDraft | null>(null)
   const solidDraftRef = useRef<SolidDraft | null>(null)
@@ -176,6 +180,7 @@ function Board() {
   const presentationBar = useRef<HTMLDivElement>(null)
   const [selection, setSelection] = useState<readonly BoardObject[]>([])
   const [frames, setFrames] = useState<readonly FrameObject[]>([])
+  const [imageCrop, setImageCrop] = useState<{ object: PageObject; asset: BoardAsset } | null>(null)
   const [pdfPages, setPdfPages] = useState<readonly PageObject[]>([])
   const [activeFrame, setActiveFrame] = useState<string | null>(null)
   const [richDraft, setRichDraft] = useState<RichDraft | null>(null)
@@ -575,6 +580,17 @@ function Board() {
     controller.current?.clearSelection()
   }
 
+  const pdfSources = [...new Set(pdfPages.map(({ props }) => props.assetId))]
+
+  function deletePdfPage(id: string) {
+    const scene = sceneRef.current
+    if (!scene || fileOperation.current) return
+    const changes = deletePdfPageChanges(scene.all(), id)
+    if (!changes.length) return
+    applyChanges(changes)
+    setMessage('Página removida da lousa. Use Desfazer para restaurar.')
+  }
+
   function copySelection(cut = false) {
     const board = controller.current
     if (!board?.getSelection().length) return
@@ -786,6 +802,34 @@ function Board() {
     if (fileMenu.current) fileMenu.current.open = false
   }
 
+  function startImageCrop() {
+    const selected = controller.current?.getSelection()
+    const object = selected?.length === 1 ? selected[0] : undefined
+    if (fileOperation.current || object?.type !== 'image' || object.locked) return
+    const asset = documentRef.current?.asset(object.props.assetId)
+    if (!asset) return
+    imageCropOpenRef.current = true
+    setImageCrop({ object, asset })
+  }
+
+  function closeImageCrop() {
+    imageCropOpenRef.current = false
+    setImageCrop(null)
+  }
+
+  async function saveImageCrop(rect: CropRect): Promise<string | undefined> {
+    const doc = documentRef.current
+    if (!imageCrop || !doc || fileOperation.current) return 'Aguarde a lousa ficar disponível.'
+    const { object, asset } = imageCrop
+    const result = await cropImageAsset(object, asset, rect)
+    if (!result) return 'O recorte mantém todos os pixels da imagem original.'
+    if (doc !== documentRef.current || fileOperation.current || sceneRef.current?.get(object.id) !== object) {
+      return 'A imagem mudou enquanto o recorte estava aberto. Feche e tente novamente.'
+    }
+    applyChanges([{ before: object, after: result.image }], [result.asset])
+    closeImageCrop()
+  }
+
   function importAssets(files: readonly File[], position?: Point) {
     if (!files.length) return
     void runFileOperation(async () => {
@@ -942,7 +986,7 @@ function Board() {
     function handleShortcut(event: KeyboardEvent) {
       const target = event.target
       if (event.defaultPrevented || shortcutsOpenRef.current || richDraftRef.current || plotDraftRef.current || solidDraftRef.current || quickGraphRef.current ||
-        newBoardOpenRef.current || resetPending.current) return
+        newBoardOpenRef.current || resetPending.current || imageCropOpenRef.current) return
 
       const action = findShortcut(event, 'board')
       if (!action) return
@@ -1044,7 +1088,7 @@ function Board() {
     }
 
     function handlePaste(event: ClipboardEvent) {
-      if (fileOperation.current || !documentRef.current || shortcutsOpenRef.current || plotDraftRef.current || solidDraftRef.current || quickGraphRef.current) return
+      if (fileOperation.current || !documentRef.current || imageCropOpenRef.current || shortcutsOpenRef.current || plotDraftRef.current || solidDraftRef.current || quickGraphRef.current) return
       if (isTextEntry(event.target)) return
       const files = Array.from(event.clipboardData?.files ?? [])
       if (files.length) { event.preventDefault(); importAssets(files); return }
@@ -1200,6 +1244,12 @@ function Board() {
               }}>Inserir ou editar link</button>
             <button type="button" disabled={!selection.length} onClick={() => copySelection()} title={shortcutLabel('copy')}>Copiar</button>
             <button type="button" disabled={!selection.length} onClick={() => copySelection(true)} title={shortcutLabel('cut')}>Recortar</button>
+            <button type="button" disabled={fileBusy || selection.length !== 1 || selection[0]?.type !== 'image' || selection[0].locked}
+              onClick={(event) => {
+                startImageCrop()
+                const menu = event.currentTarget.closest('details')
+                if (menu) menu.open = false
+              }}>Recortar imagem</button>
             <button type="button" onClick={() => controller.current?.pasteSelection()} title={shortcutLabel('paste')}>Colar seleção</button>
             <button type="button" disabled={!selection.length} onClick={() => controller.current?.duplicateSelection()} title={shortcutLabel('duplicate')}>Duplicar</button>
             <button type="button" disabled={!selection.length} onClick={() => controller.current?.rotateSelection(15)} title={shortcutLabel('rotate-right')}>Girar 15°</button>
@@ -1213,9 +1263,19 @@ function Board() {
             <button type="button" disabled={!activeFrame} onClick={() => moveToFrame()} title={shortcutLabel('fit-frame')}>Enquadrar quadro</button>
             <label className="check-option"><input type="checkbox" defaultChecked onChange={(event) => { createPdfFrames.current = event.target.checked }} />Criar um quadro por página de PDF</label>
             {pdfPages.length > 0 && <div className="pdf-page-actions" aria-label="Páginas PDF">
-              {pdfPages.map((page, index) => <button key={page.id} type="button" onClick={() => setPageLocked(page)}>
-                {page.locked ? 'Destravar' : 'Travar'} página {index + 1}
-              </button>)}
+              {pdfPages.map((page) => {
+                const suffix = pdfSources.length > 1 ? ` do PDF ${pdfSources.indexOf(page.props.assetId) + 1}` : ''
+                const number = pdfPageNumber(page)
+                return <div key={page.id} className="pdf-page-action">
+                  <button type="button" disabled={!isReady || fileBusy} onClick={() => setPageLocked(page)}>
+                    {page.locked ? 'Destravar' : 'Travar'} página {number}{suffix}
+                  </button>
+                  <button type="button" disabled={!isReady || fileBusy} onClick={() => deletePdfPage(page.id)}
+                    title="Remove somente esta página da lousa. O PDF original e as anotações são preservados.">
+                    Excluir página {number}{suffix}
+                  </button>
+                </div>
+              })}
             </div>}
           </div>
         </details>
@@ -1321,6 +1381,7 @@ function Board() {
       <ShortcutsPanel open={shortcutsOpen} onClose={() => showShortcuts(false)} />
       {newBoardOpen && <NewBoardDialog busy={fileBusy} error={newBoardError} onChoose={confirmNewBoard}
         onCancel={() => showNewBoard(false)} />}
+      {imageCrop && <ImageCropDialog asset={imageCrop.asset} onCrop={saveImageCrop} onCancel={closeImageCrop} />}
       {plotDraft && <PlotEditor initial={plotDraft.initial} editing={Boolean(plotDraft.object)}
         onSave={commitPlot} onCancel={closePlotEditor} />}
       {solidDraft && <SolidEditor initial={solidDraft.initial} editing={Boolean(solidDraft.object)}

@@ -112,6 +112,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, canvas:focus-vi
   max-height: min(36vh, 260px);
   border-top: 1px solid var(--line);
 }
+.pdf-page-action { display: flex; flex-wrap: wrap; }
 .background-setting, .stabilizer {
   display: flex;
   align-items: center;

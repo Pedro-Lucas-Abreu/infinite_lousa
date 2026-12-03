@@ -11,6 +11,7 @@ import { projectSolidPoint, segmentEntersSolid, solidBoundary, traceAroundSolids
 import { acceptsPointer, findShortcut, ignoresSolidInstruments, pointerButtons, pointerConstrained, secondaryButtonMask,
   shouldExtendSelection, shouldOpenLink, shouldStartPan, shouldZoomWithWheel } from '../shortcuts'
 import { linkAtWorldPoint } from '../richtext/links'
+import { deletePdfPageChanges } from '../pdf/page-deletion'
 import { boundsFromPoints, expandBounds, fittingFrame, hitInk, hitObject, multiplyTransforms, rectanglePoints,
   regionIntersects, selectionHandles, transformPoint } from './geometry'
 import { CanvasRenderer, type BackgroundFrameMetrics, type BoardBackground, type CanvasOverlay,
@@ -446,6 +447,11 @@ export class BoardController {
   deleteSelection(): void {
     const selected = this.getSelection()
     if (!selected.length) return
+    if (selected.length === 1 && selected[0].type === 'pdfPage') {
+      this.applyChanges(deletePdfPageChanges(this.options.scene.all(), selected[0].id))
+      this.clearSelection()
+      return
+    }
     const ids = new Set(selected.map((object) => object.id))
     const detached = this.options.scene.all().filter((object) => {
       const parent = getParent(object)

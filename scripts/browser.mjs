@@ -4,6 +4,8 @@ import { arch, cpus, release } from 'node:os'
 import { join, resolve } from 'node:path'
 import { serve } from './app.mjs'
 import { launchChromium } from './chromium.mjs'
+import { pdfPageSmoke } from './pdf-page-browser.mjs'
+import { imageCropSmoke } from './image-crop-browser.mjs'
 
 const [mode, ...args] = process.argv.slice(2)
 if (!['smoke', 'benchmark', 'documents'].includes(mode)) throw new Error('Use smoke, documents, or benchmark.')
@@ -264,6 +266,8 @@ try {
       try {
         if (mode === 'documents') {
           await documentSmoke(page, url, channel)
+          await pdfPageSmoke(page, url, waitFor)
+          await imageCropSmoke(page, url, { waitFor, mouse, key })
           console.log(`${mode}: ${channel} ${dpr}x passed`)
           continue
         }

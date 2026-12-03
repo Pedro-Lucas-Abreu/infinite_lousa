@@ -1,0 +1,25 @@
+dialog.image-crop-dialog { width: min(38rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); }
+.image-crop-dialog p { margin: 0 0 10px; font-size: .875rem; }
+.image-crop-photo {
+  position: relative;
+  margin: 0 auto;
+  overflow: hidden;
+  touch-action: none;
+  background: #e5e9ef;
+  cursor: crosshair;
+}
+.image-crop-photo img { display: block; width: 100%; user-select: none; pointer-events: none; }
+.image-crop-outline {
+  position: absolute;
+  box-shadow: 0 0 0 160vmax #19203899, inset 0 0 0 2px #fff, inset 0 0 0 3px #273c82;
+  pointer-events: none;
+}
+.image-crop-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 18px;
+  margin-top: 10px;
+  font-size: .82rem;
+}
+.image-crop-dialog .image-crop-controls input { display: block; min-height: 24px; padding: 0; accent-color: var(--accent); }
+.image-crop-dialog .quick-graph-actions { flex-wrap: wrap; }

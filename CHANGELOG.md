@@ -1,5 +1,10 @@
 # Mudanças
 
+## Recorte de imagens e páginas de PDF
+
+- Selecione uma foto na lousa e abra **Editar → Recortar imagem**. Arraste para escolher a área que quer manter. **Desfazer** restaura a imagem anterior.
+- Em **Quadros → Excluir página**, remova só a página desejada de um PDF importado. O PDF original e as outras páginas não são alterados. As anotações continuam na lousa e **Desfazer** restaura a página.
+
 ## Editor de texto matemático e hiperlinks
 
 - **T** abre o editor de texto e **Q** abre o mesmo editor com o cursor na fórmula. Digite `pi` + **Tab** para inserir **π** ou escolha pelo menu **Símbolos**. Misture texto com fórmulas entre `$...$` na linha ou `$$...$$` em uma linha própria e confira a prévia.
