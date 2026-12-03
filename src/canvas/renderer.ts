@@ -1,4 +1,5 @@
 import { viewportBounds, worldToScreen } from '../core/camera'
+import { drawPageRaster } from '../core/page-raster'
 import type { Scene } from '../core/scene'
 import { strokeContours } from '../core/stroke'
 import type { Affine, BoardObject, Bounds, Camera, InstrumentObject, PageObject, Point, Stroke, Viewport } from '../core/types'
@@ -19,6 +20,8 @@ export interface CanvasPointer {
 
 export interface CanvasOverlay {
   selection?: { bounds: Bounds; canRotate: boolean }
+  cropHandles?: readonly { point: Point; along: Point }[]
+  cropOutline?: readonly Point[]
   region?: readonly Point[]
   previewObjects?: readonly BoardObject[]
   eraser?: { point: Point; radius: number }
@@ -92,7 +95,7 @@ export class CanvasRenderer {
   }
 
   drawBackground(scene: Scene, camera: Camera, background: BoardBackground = 'white',
-    hidden?: Pick<ReadonlySet<string>, 'has'>): BackgroundFrameMetrics {
+    hidden?: Pick<ReadonlySet<string>, 'has'>, replacements?: ReadonlyMap<string, BoardObject>): BackgroundFrameMetrics {
     const start = performance.now()
     const visible = scene.search(viewportBounds(camera, this.viewport))
     let cacheMisses = 0
@@ -103,8 +106,9 @@ export class CanvasRenderer {
     this.clear(this.confirmedContext)
     this.darkPaper = background === 'dark'
     this.drawPaper(background, camera)
-    for (const object of visible) {
-      if (hidden?.has(object.id)) continue
+    for (const original of visible) {
+      if (hidden?.has(original.id)) continue
+      const object = replacements?.get(original.id) ?? original
       if (object.type === 'instrument') {
         instruments.push(object)
       } else if (object.type === 'stroke') {
@@ -226,7 +230,7 @@ export class CanvasRenderer {
       context.fillStyle = raster ? '#ffffff' : '#eef1f7'
       context.fillRect(0, 0, width, height)
     }
-    if (raster) context.drawImage(raster, 0, 0, width, height)
+    if (raster) drawPageRaster(context, raster, object.props)
   }
 
   private drawPaper(background: BoardBackground, camera: Camera): void {
@@ -290,6 +294,28 @@ export class CanvasRenderer {
         context.fill()
         context.stroke()
       }
+    }
+    if (overlay.cropOutline?.length || overlay.cropHandles?.length) {
+      context.save()
+      context.strokeStyle = '#a94400'
+      if (overlay.cropOutline?.length) this.drawRegion(overlay.cropOutline, camera, true)
+      context.lineCap = 'round'
+      for (const { point, along } of overlay.cropHandles ?? []) {
+        const length = Math.hypot(along.x, along.y)
+        if (!length) continue
+        const { x, y } = worldToScreen(point, camera, this.viewport)
+        const dx = along.x * (8 / length), dy = along.y * (8 / length)
+        context.beginPath()
+        context.moveTo(x - dx, y - dy)
+        context.lineTo(x + dx, y + dy)
+        context.strokeStyle = '#fff'
+        context.lineWidth = 8
+        context.stroke()
+        context.strokeStyle = '#a94400'
+        context.lineWidth = 5
+        context.stroke()
+      }
+      context.restore()
     }
     if (overlay.eraser) {
       const { x, y } = worldToScreen(overlay.eraser.point, camera, this.viewport)

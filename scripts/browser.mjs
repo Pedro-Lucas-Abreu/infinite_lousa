@@ -266,7 +266,7 @@ try {
       try {
         if (mode === 'documents') {
           await documentSmoke(page, url, channel)
-          await pdfPageSmoke(page, url, waitFor)
+          await pdfPageSmoke(page, url, { waitFor, mouse })
           await imageCropSmoke(page, url, { waitFor, mouse, key })
           console.log(`${mode}: ${channel} ${dpr}x passed`)
           continue

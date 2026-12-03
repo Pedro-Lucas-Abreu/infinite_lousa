@@ -1,4 +1,5 @@
 import { Unzip, UnzipInflate, zipSync } from "fflate";
+import { validPageCrop } from "../core/page-crop";
 import type { SceneSnapshot } from "../core/scene";
 import { hasValidSvgPathData } from "../core/svgPath";
 import { type Affine, type BoardObject, type Brush, type EquationPath, type Point, type ShapeKind, type StrokePoint, isPageObject } from "../core/types";
@@ -390,9 +391,18 @@ function validateScene(scene: unknown): SceneSnapshot {
         throw new Error("Invalid page asset reference.");
       }
       const pageIndex = props.pageIndex === undefined ? {} : { pageIndex: props.pageIndex };
+      const rect = props.crop;
+      let crop = {};
+      if (rect !== undefined) {
+        if (!isRecord(rect)) throw new Error("Invalid page crop.");
+        const { left, top, right, bottom } = rect;
+        if (!finite(left) || !finite(top) || !finite(right) || !finite(bottom) ||
+            !validPageCrop({ left, top, right, bottom })) throw new Error("Invalid page crop.");
+        crop = { crop: { left, top, right, bottom } };
+      }
       return {
         ...base, type: object.type,
-        props: { width, height, assetId: props.assetId, ...pageIndex },
+        props: { width, height, assetId: props.assetId, ...pageIndex, ...crop },
       };
     }
     throw new Error("Invalid or unsupported scene object.");

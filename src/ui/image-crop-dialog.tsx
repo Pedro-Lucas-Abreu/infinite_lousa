@@ -1,10 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { BoardAsset } from '../documents/archive'
-import { cropIsFull, cropIsValid, FULL_CROP, type CropRect } from './image-crop'
+import { CROP_EDGES, FULL_PAGE as FULL_CROP, validPageCrop as cropIsValid } from '../core/page-crop'
+import type { CropRect } from '../core/types'
 import './image-crop.css'
 
 interface Props {
   asset: BoardAsset
+  crop?: CropRect | undefined
   onCrop: (rect: CropRect) => Promise<string | undefined>
   onCancel: () => void
 }
@@ -19,14 +21,15 @@ function cursor(event: PointerEvent<HTMLDivElement>) {
   return { x: normalize((event.clientX - bounds.left) / bounds.width), y: normalize((event.clientY - bounds.top) / bounds.height) }
 }
 
-export function ImageCropDialog({ asset, onCrop, onCancel }: Props) {
+export function ImageCropDialog({ asset, crop = FULL_CROP, onCrop, onCancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const anchor = useRef<{ point: ReturnType<typeof cursor>; pointerId: number; before: CropRect } | null>(null)
   const title = useId()
   const instructions = useId()
   const [source, setSource] = useState('')
   const [ratio, setRatio] = useState(0)
-  const [rect, setRect] = useState(FULL_CROP)
+  const [rect, setRect] = useState(crop)
+  const unchanged = CROP_EDGES.every((edge) => rect[edge] === crop[edge])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
 
@@ -61,7 +64,7 @@ export function ImageCropDialog({ asset, onCrop, onCancel }: Props) {
   }
 
   async function apply() {
-    if (pending || anchor.current || !ratio || !cropIsValid(rect) || cropIsFull(rect)) return
+    if (pending || anchor.current || !ratio || !cropIsValid(rect) || unchanged) return
     setPending(true)
     setError('')
     try { setError(await onCrop(rect) ?? '') }
@@ -121,9 +124,9 @@ export function ImageCropDialog({ asset, onCrop, onCancel }: Props) {
         </div>
         {error && <p role="alert" className="quick-graph-error">{error}</p>}
         <div className="quick-graph-actions">
-          <button type="button" onClick={() => setRect(FULL_CROP)} disabled={pending || cropIsFull(rect)}>Restaurar área</button>
+          <button type="button" onClick={() => setRect(FULL_CROP)} disabled={pending || CROP_EDGES.every((edge) => rect[edge] === FULL_CROP[edge])}>Restaurar área</button>
           <button type="button" onClick={onCancel} disabled={pending}>Cancelar</button>
-          <button type="submit" disabled={pending || !ratio || cropIsFull(rect)}>{pending ? 'Aplicando…' : 'Aplicar recorte'}</button>
+          <button type="submit" disabled={pending || !ratio || unchanged}>{pending ? 'Aplicando…' : 'Aplicar recorte'}</button>
         </div>
       </form>
     </dialog>

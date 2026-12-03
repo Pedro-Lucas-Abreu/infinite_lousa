@@ -1,3 +1,5 @@
+import { CROP_EDGES, dragPageEdge, type CropEdge } from '../core/page-crop'
+import { isPageObject, type PageObject } from '../core/types'
 import { panBy, screenToWorld, worldToScreen, zoomAt } from '../core/camera'
 import { objectBounds, type Scene } from '../core/scene'
 import { shapeArcPoints } from '../core/shapes'
@@ -11,7 +13,7 @@ import { projectSolidPoint, segmentEntersSolid, solidBoundary, traceAroundSolids
 import { acceptsPointer, findShortcut, ignoresSolidInstruments, pointerButtons, pointerConstrained, secondaryButtonMask,
   shouldExtendSelection, shouldOpenLink, shouldStartPan, shouldZoomWithWheel } from '../shortcuts'
 import { linkAtWorldPoint } from '../richtext/links'
-import { deletePdfPageChanges } from '../pdf/page-deletion'
+import { cropPdfFrameChanges, deletePdfPageChanges, isImportedPageFrame } from '../pdf/page-deletion'
 import { boundsFromPoints, expandBounds, fittingFrame, hitInk, hitObject, multiplyTransforms, rectanglePoints,
   regionIntersects, selectionHandles, transformPoint } from './geometry'
 import { CanvasRenderer, type BackgroundFrameMetrics, type BoardBackground, type CanvasOverlay,
@@ -132,6 +134,17 @@ interface TransformGesture {
   preview?: readonly BoardObject[]
 }
 
+interface CropGesture {
+  kind: 'crop'
+  pointerId: number
+  start: Point
+  edge: CropEdge
+  page: PageObject
+  frames: readonly FrameObject[]
+  preview: PageObject
+  replacements: Map<string, BoardObject>
+}
+
 interface ShapeGesture {
   kind: 'shape'
   pointerId: number
@@ -182,7 +195,7 @@ interface CompassSweepGesture {
   progress: CompassSweep
 }
 
-type Gesture = InkGesture | PanGesture | EraseGesture | RegionGesture | TransformGesture | ShapeGesture | ClickGesture |
+type Gesture = InkGesture | PanGesture | EraseGesture | RegionGesture | TransformGesture | CropGesture | ShapeGesture | ClickGesture |
   CompassRadiusGesture | CompassSweepGesture | ProtractorGesture | LinkGesture
 
 interface LinkGesture {
@@ -259,6 +272,7 @@ export class BoardController {
   private eraserPoint: Point | undefined
   private lastPointer: Point | undefined
   private background: BoardBackground = 'white'
+  private lockedCropId: string | undefined
   private presentation = false
   private pointerEffect: PointerEffect | null = null
   private selection = new Set<string>()
@@ -314,6 +328,8 @@ export class BoardController {
       this.releasePointers()
       this.cancelGesture()
     }
+    if (tool !== 'select') this.clearLockedCrop()
+    if (this.gesture?.kind === 'crop') this.cancelGesture()
     if (tool !== 'select' && tool !== 'lasso') this.clearSelection()
     this.refreshLive()
     this.updateCursor()
@@ -328,6 +344,7 @@ export class BoardController {
   setPresentation(enabled: boolean): void {
     if (this.presentation === enabled) return
     this.presentation = enabled
+    if (enabled && this.gesture?.kind === 'crop') this.cancelGesture()
     this.updateCursor()
     this.refreshLive()
   }
@@ -418,6 +435,7 @@ export class BoardController {
   }
 
   clearSelection(): void {
+    this.clearLockedCrop()
     if (this.selection.size) this.selectObjects([])
   }
 
@@ -533,6 +551,11 @@ export class BoardController {
   }
 
   invalidateScene(): void {
+    if (this.lockedCropId) {
+      const page = this.options.scene.get(this.lockedCropId)
+      if (page?.type !== 'pdfPage' || !page.locked) this.lockedCropId = undefined
+      this.liveDirty = true
+    }
     if (this.selection.size) {
       const remaining = this.getSelection()
       if (remaining.length !== this.selection.size) this.selectObjects(remaining)
@@ -560,6 +583,7 @@ export class BoardController {
   }
 
   private selectObjects(objects: readonly BoardObject[]): void {
+    this.clearLockedCrop()
     this.selection = new Set(objects.map((object) => object.id))
     this.options.onSelectionChange?.(objects)
     this.refreshLive()
@@ -655,7 +679,8 @@ export class BoardController {
         this.gesture?.kind === 'transform' && this.gesture.preview ? new Set(this.gesture.objects.map((object) => object.id)) : undefined
       const guideId = this.compassGuideSource()?.id
       const hidden = guideId ? { has: (id: string) => id === guideId || Boolean(edited?.has(id)) } : edited
-      backgroundMetrics = this.renderer.drawBackground(this.options.scene, this.camera, this.background, hidden)
+      backgroundMetrics = this.renderer.drawBackground(this.options.scene, this.camera, this.background, hidden,
+        this.gesture?.kind === 'crop' ? this.gesture.replacements : undefined)
     } else {
       for (const stroke of committed) this.renderer.drawConfirmedStroke(stroke, this.camera)
     }
@@ -685,7 +710,7 @@ export class BoardController {
   private overlay(): CanvasOverlay | undefined {
     const gesture = this.gesture
     const activePreview = gesture?.kind === 'transform' ? gesture.preview : undefined
-    const selected = activePreview ? activePreview.filter((object) => this.selection.has(object.id)) : this.getSelection()
+    const selected = gesture?.kind === 'crop' && !gesture.page.locked ? [gesture.preview] : activePreview ? activePreview.filter((object) => this.selection.has(object.id)) : this.getSelection()
     const bounds = combinedBounds(selected)
     const overlay: CanvasOverlay = {}
     if (activePreview) overlay.previewObjects = activePreview
@@ -715,6 +740,12 @@ export class BoardController {
     if (this.polygon && this.activeTool() === 'polygon' && !this.pointerEffect) {
       const { points, hover, style, parentId } = this.polygon
       overlay.polygon = { points, ...style, ...(hover ? { hover } : {}), ...(parentId ? { parentId } : {}) }
+    }
+    const cropPage = gesture?.kind === 'crop' ? gesture.preview : this.cropPage()
+    if (cropPage) {
+      const { corners, handles } = this.pageCropGeometry(cropPage)
+      overlay.cropOutline = corners
+      overlay.cropHandles = handles
     }
     if (bounds) overlay.selection = { bounds, canRotate: !selected.some((object) => object.type === 'frame') }
     if (gesture?.kind === 'region') overlay.region = this.regionFor(gesture)
@@ -814,7 +845,7 @@ export class BoardController {
       this.gesture = gesture
       this.eraseAlong(gesture, world)
     } else if (tool === 'select' || tool === 'lasso' || tool === 'frame') {
-      this.beginSelection(tool, event.pointerId, world, shouldExtendSelection(event))
+      this.beginSelection(tool, event.pointerId, world, shouldExtendSelection(event), event.pointerType !== 'touch')
     } else if (tool === 'compass' || tool === 'compass-arc') {
       this.beginCompass(tool, event.pointerId, world)
     } else if (protractor) {
@@ -866,9 +897,17 @@ export class BoardController {
     const point = eventPoint(event, rect)
     const world = screenToWorld(point, this.camera, this.renderer.viewport)
     if (hoverLink) {
-      const address = this.urlAt(world)
-      if (address) this.options.liveCanvas.title = address
-      else this.options.liveCanvas.removeAttribute('title')
+      this.updateCursor()
+      const page = this.cropPage()
+      const edge = this.cropEdgeAt(world)
+      if (page && edge && event.pointerType !== 'touch') {
+        this.options.liveCanvas.style.cursor = this.cropCursor(page, edge)
+        this.options.liveCanvas.title = 'Arraste a borda para recortar'
+      } else {
+        const address = this.urlAt(world)
+        if (address) this.options.liveCanvas.title = address
+        else this.options.liveCanvas.removeAttribute('title')
+      }
     }
     if (hoverEraser) {
       this.eraserPoint = world
@@ -910,6 +949,8 @@ export class BoardController {
       const previous = this.gesture.last
       this.gesture.last = point
       this.setCamera(panBy(this.camera, point.x - previous.x, point.y - previous.y))
+    } else if (this.gesture.kind === 'crop') {
+      this.updateCrop(this.gesture, world)
     } else if (this.gesture.kind === 'ink') {
       const coalesced = event.getCoalescedEvents?.()
       for (const sample of coalesced?.length ? coalesced : [event]) {
@@ -1027,6 +1068,13 @@ export class BoardController {
       } else if (gesture.kind === 'pan' && link && distance(screen, link.start) >= 5) {
         this.setCamera(panBy(this.camera, screen.x - gesture.last.x, screen.y - gesture.last.y))
       }
+    } else if (gesture.kind === 'crop') {
+      this.updateCrop(gesture, world)
+      const scene = this.options.scene
+      if (gesture.preview !== gesture.page && scene.get(gesture.page.id) === gesture.page) {
+        this.applyChanges([{ before: gesture.page, after: gesture.preview },
+          ...cropPdfFrameChanges(gesture.frames.filter((frame) => scene.get(frame.id) === frame), gesture.page, gesture.preview)])
+      }
     } else {
       this.updateEdit(gesture, world, pointerConstrained(event))
       this.commitEdit(gesture)
@@ -1051,7 +1099,7 @@ export class BoardController {
 
   private cancelGesture(): void {
     if (this.gesture?.kind === 'ink') window.clearTimeout(this.gesture.recognition?.timer)
-    if (this.gesture?.kind === 'transform' || this.gesture?.kind === 'erase' ||
+    if (this.gesture?.kind === 'transform' || this.gesture?.kind === 'crop' || this.gesture?.kind === 'erase' ||
       this.gesture?.kind === 'compass-radius' && this.gesture.guide) this.invalidateScene()
     this.gesture = undefined
     this.preview = undefined
@@ -1118,7 +1166,7 @@ export class BoardController {
     else if (action === 'constrain-shape' && this.gesture?.kind === 'shape') this.gesture.constrained = true
     else if (action === 'constrain-shape' && this.gesture?.kind === 'protractor') this.gesture.snap = false
     else if (action === 'finish-polygon' && !this.pointerEffect && this.activeTool() === 'polygon' && this.polygon) this.finishPolygon()
-    else if (action === 'cancel-gesture' && (this.gesture || this.selection.size || this.polygon || this.compassDraft)) {
+    else if (action === 'cancel-gesture' && (this.gesture || this.selection.size || this.lockedCropId || this.polygon || this.compassDraft)) {
       this.polygon = undefined
       this.setCompassDraft(undefined)
       this.cancelGesture()
@@ -1174,6 +1222,7 @@ export class BoardController {
   private updateCursor(): void {
     this.options.liveCanvas.style.cursor = this.gesture?.kind === 'pan' ? 'grabbing' :
       this.presentation || this.pointerEffect ? 'none' :
+      this.gesture?.kind === 'crop' ? this.cropCursor(this.gesture.page, this.gesture.edge) :
       (this.activeTool() === 'hand' || this.spaceHeld) && this.gesture?.kind !== 'ink' ? 'grab' :
         this.activeTool() === 'text' || this.activeTool() === 'equation' ? 'text' : 'crosshair'
   }
@@ -1407,9 +1456,78 @@ export class BoardController {
     return id && this.options.scene.get(id)?.type === 'pdfPage' ? id : undefined
   }
 
-  private beginSelection(tool: 'select' | 'lasso' | 'frame', pointerId: number, start: Point, extend: boolean): void {
+  private clearLockedCrop(): void {
+    if (!this.lockedCropId) return
+    this.lockedCropId = undefined
+    this.refreshLive()
+  }
+
+  private cropPage(): PageObject | undefined {
+    if (this.activeTool() !== 'select' || this.presentation || this.pointerEffect) return undefined
+    const locked = this.lockedCropId && this.options.scene.get(this.lockedCropId)
+    if (locked && locked.type === 'pdfPage' && locked.locked) return locked
+    const selected = this.getSelection()
+    return selected.length === 1 && isPageObject(selected[0]) ? selected[0] : undefined
+  }
+
+  private pageCropGeometry(page: PageObject) {
+    const { width, height } = page.props
+    const corners = rectanglePoints({ minX: 0, minY: 0, maxX: width, maxY: height })
+      .map((point) => transformPoint(page.transform, point))
+    const sides = [[3, 0], [0, 1], [1, 2], [2, 3]] as const
+    const handles = sides.map(([from, to]) => {
+      const a = corners[from]!, b = corners[to]!
+      return { point: midpoint(a, b), along: { x: b.x - a.x, y: b.y - a.y } }
+    })
+    return { corners, handles }
+  }
+
+  private cropEdgeAt(point: Point): CropEdge | undefined {
+    const page = this.cropPage()
+    if (!page || this.spaceHeld) return undefined
+    let best = 10 / this.camera.zoom
+    let edge: CropEdge | undefined
+    this.pageCropGeometry(page).handles.forEach((handle, index) => {
+      const d = distance(point, handle.point)
+      if (d < best) { best = d; edge = CROP_EDGES[index] }
+    })
+    return edge
+  }
+
+  private cropCursor(page: PageObject, edge: CropEdge): string {
+    const [a, b, c, d] = page.transform
+    const angle = edge === 'left' || edge === 'right' ? Math.atan2(b, a) : Math.atan2(d, c)
+    return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][((Math.round(angle / (Math.PI / 4)) % 4) + 4) % 4]!
+  }
+
+  private updateCrop(gesture: CropGesture, world: Point): void {
+    const page = gesture.page
+    const preview = distance(gesture.start, world) <= 1 / this.camera.zoom ? page :
+      dragPageEdge(page, gesture.edge, { x: world.x - gesture.start.x, y: world.y - gesture.start.y }, this.camera.zoom)
+    gesture.preview = preview
+    gesture.replacements.clear()
+    if (preview !== page) {
+      gesture.replacements.set(page.id, preview)
+      for (const { after } of cropPdfFrameChanges(gesture.frames, page, preview)) {
+        if (after) gesture.replacements.set(after.id, after)
+      }
+    }
+    this.liveDirty = true
+    this.invalidateScene()
+  }
+
+  private beginSelection(tool: 'select' | 'lasso' | 'frame', pointerId: number, start: Point, extend: boolean, canCrop: boolean): void {
     if (tool === 'select') {
+      const page = canCrop && !extend ? this.cropPage() : undefined
+      const edge = page && this.cropEdgeAt(start)
       const mode = this.handleAt(start)
+      // The blue corners keep resizing/rotating; amber edge handles crop.
+      if (page && edge && !mode) {
+        const frames = page.type === 'pdfPage' ? this.options.scene.all()
+          .filter((object): object is FrameObject => isImportedPageFrame(object, page)) : []
+        this.gesture = { kind: 'crop', start, pointerId, edge, page, frames, preview: page, replacements: new Map() }
+        return
+      }
       if (mode) {
         this.gesture = { kind: 'transform', pointerId, start, mode, objects: this.selectedWithChildren() }
         return
@@ -1425,7 +1543,24 @@ export class BoardController {
         clicked = candidate
         if (isGuide) break
       }
+      if (!extend && canCrop) {
+        let lockedPage: PageObject | undefined
+        for (let index = candidates.length - 1; index >= 0; index--) {
+          const object = candidates[index]!
+          if (object.type !== 'pdfPage' || !object.locked || !hitObject(object, start, 0)) continue
+          lockedPage = object
+          break
+        }
+        // A locked page remains immovable; selecting its paper exposes only crop handles.
+        if (lockedPage && (!clicked || isImportedPageFrame(clicked, lockedPage))) {
+          this.clearSelection()
+          this.lockedCropId = lockedPage.id
+          this.refreshLive()
+          return
+        }
+      }
       if (clicked) {
+        this.clearLockedCrop()
         const selected = this.getSelection()
         const alreadySelected = this.selection.has(clicked.id)
         if (extend && alreadySelected) {

@@ -2,6 +2,7 @@ import {
   drawEquationObject, drawInstrument, drawPlotObject, drawRichText, drawShape, drawSolid, drawTextObject, instrumentLineWidth, instrumentPaint,
   INSTRUMENT_BODY_OPACITY, PLOT_GRID_OPACITY, PLOT_GRID_WIDTH_RATIO, TEXT_LINE_HEIGHT,
 } from "../canvas/drawings";
+import { drawPageRaster, pageSourceRect } from "../core/page-raster";
 import { objectBounds, Scene } from "../core/scene";
 import { shapeArcSegments, shapeArrowHead } from "../core/shapes";
 import { strokeContours } from "../core/stroke";
@@ -168,11 +169,15 @@ export async function exportPng(board: PortableBoard, options: ExportOptions = {
       else if (object.type === "instrument") drawInstrument(context, object, options.background === "#171e2d");
       else {
         const [a, b, c, d] = object.transform;
-        const edge = Math.ceil(Math.max(object.props.width * Math.hypot(a, b), object.props.height * Math.hypot(c, d)) * scale);
+        const source = pageSourceRect(object.props);
+        const edge = Math.ceil(Math.max(source.width * Math.hypot(a, b), source.height * Math.hypot(c, d)) * scale);
         const image = await renderAsset(object, findAsset(assets, object), sources, Math.min(PDF_FALLBACK_EDGE, Math.max(1, edge)));
-        context.drawImage(image, 0, 0, object.props.width, object.props.height);
-        if ("close" in image) image.close();
-        else image.width = image.height = 0;
+        try {
+          drawPageRaster(context, image, object.props);
+        } finally {
+          if ("close" in image) image.close();
+          else image.width = image.height = 0;
+        }
       }
       context.restore();
     }
@@ -537,15 +542,19 @@ export async function exportPdf(board: PortableBoard, options: ExportOptions = {
           embeddedPages.set(key, promise);
           const content = await promise;
           if (object.type === "pdfPage") fillRectangle(page, width, height, rgbWhite);
+          if (object.props.crop) {
+            page.pushOperators(pdf.rectangle(0, 0, width, height), pdf.clip(), pdf.endPath());
+          }
+          const source = pageSourceRect(object.props);
           if ("geometry" in content) {
             if (content.embedded) {
-              page.pushOperators(pdf.concatTransformationMatrix(width / content.geometry.width, 0, 0, height / content.geometry.height, 0, 0));
+              page.pushOperators(pdf.concatTransformationMatrix(source.width / content.geometry.width, 0, 0, source.height / content.geometry.height, source.x, source.y));
               page.pushOperators(pdf.concatTransformationMatrix(...content.geometry.transform));
               page.drawPage(content.embedded, { x: 0, y: 0, xScale: 1, yScale: 1 });
             }
           } else {
-            page.pushOperators(pdf.concatTransformationMatrix(1, 0, 0, -1, 0, height));
-            page.drawImage(content, { x: 0, y: 0, width, height });
+            page.pushOperators(pdf.concatTransformationMatrix(1, 0, 0, -1, source.x, source.y + source.height));
+            page.drawImage(content, { x: 0, y: 0, width: source.width, height: source.height });
           }
         }
         page.pushOperators(pdf.popGraphicsState());

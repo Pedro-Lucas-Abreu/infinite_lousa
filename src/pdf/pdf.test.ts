@@ -311,3 +311,42 @@ test("exports geometric solids with real PDF dash patterns, cubic curves and vec
   assert.ok(reopened.context.enumerateIndirectObjects().every(([, object]) =>
     !(object instanceof PDFRawStream) || object.dict.get(PDFName.of("Subtype")) !== PDFName.of("Image")));
 });
+
+test("exports visible crops with local clipping, including a rotated vector PDF and a photo", async () => {
+  const source = await PDFDocument.create();
+  const original = source.addPage([80, 100]);
+  original.setRotation(degrees(90));
+  original.drawRectangle({ x: 0, y: 0, width: 80, height: 50, color: rgb(1, 0, 0) });
+  original.drawRectangle({ x: 0, y: 50, width: 80, height: 50, color: rgb(0, 0, 1) });
+
+  const crop = { left: 0.5, top: 0.25, right: 1, bottom: 0.75 };
+  const page: PageObject = { id: "page", type: "pdfPage", transform: [1, 0, 0, 1, 60, 40], locked: true, zIndex: 0,
+    props: { width: 50, height: 40, assetId: "source", pageIndex: 0, crop } };
+  const image: PageObject = { id: "photo", type: "image", transform: [1, 0, 0, 1, 140, 40], locked: false, zIndex: 1,
+    props: { width: 50, height: 40, assetId: "photo-source", crop } };
+  const frame: FrameObject = { id: "frame", type: "frame", transform: unchanged, zIndex: 2, locked: false,
+    props: { width: 240, height: 160, name: "Full export region", order: 1 } };
+  const marker: ShapeObject = { id: "marker", type: "shape", transform: unchanged, zIndex: 3, locked: false,
+    props: { kind: "line", points: [{ x: 20, y: 111 }, { x: 220, y: 111 }], color: "#00cc00", size: 6 } };
+  const board: PortableBoard = { scene: { version: 1, objects: [page, image, frame, marker] }, assets: [
+    { id: "source", mime: "application/pdf", bytes: await source.save() },
+    { id: "photo-source", mime: "image/png", bytes: Uint8Array.from(Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAE0lEQVR4nGP4z8AARGDiPwNxHACeow/xfxmViwAAAABJRU5ErkJggg==", "base64")) },
+  ] };
+
+  const { bytes, fallbackPages } = await exportPdf(board, { scope: "frames" });
+  assert.equal(fallbackPages, 0);
+  const reopened = await PDFDocument.load(bytes);
+  assert.deepEqual(reopened.getPage(0).getSize(), { width: 240, height: 160 });
+  const operators = pageStreams(reopened, 0);
+  assert.match(operators, /0 0 50 40 re\s+W\s+n\s+1 0 0 1 -50 -20 cm\s+0 1 1 0 0 0 cm\s+[\s\S]*?\/EmbeddedPdfPage[^\s]+ Do\s+Q\s+Q/);
+  assert.match(operators, /0 0 50 40 re\s+W\s+n\s+1 0 0 -1 -50 60 cm\s+[\s\S]*?\/Image[^\s]+ Do\s+Q\s+Q\s+q\s+1 0 0 1 0 0 cm/);
+  const xobjects = reopened.getPage(0).node.Resources()!.lookup(PDFName.of("XObject"), PDFDict);
+  const embedded = xobjects.lookup(xobjects.keys().find((key) => key.toString().includes("EmbeddedPdfPage"))!);
+  assert.ok(embedded instanceof PDFRawStream);
+  assert.equal(embedded.dict.get(PDFName.of("Subtype")), PDFName.of("Form"));
+  if (process.env.WHITEBOARD_PDF_FIXTURES === "1") {
+    await mkdir("test-results/pdf", { recursive: true });
+    await writeFile("test-results/pdf/region-crops.pdf", bytes);
+  }
+});

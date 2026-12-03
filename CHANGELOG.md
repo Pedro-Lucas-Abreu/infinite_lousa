@@ -2,7 +2,7 @@
 
 ## Recorte de imagens e páginas de PDF
 
-- Selecione uma foto na lousa e abra **Editar → Recortar imagem**. Arraste para escolher a área que quer manter. **Desfazer** restaura a imagem anterior.
+- Com **Selecionar**, clique numa foto ou página de PDF e arraste as alças laranja nas bordas. As alças azuis nos cantos continuam redimensionando. Em PDF travado, só o recorte é permitido. Arraste para fora ou use **Desfazer** para recuperar a área; os arquivos originais e as anotações não são alterados. **Editar → Recortar imagem** ainda permite ajustar uma foto pelo teclado.
 - Em **Quadros → Excluir página**, remova só a página desejada de um PDF importado. O PDF original e as outras páginas não são alterados. As anotações continuam na lousa e **Desfazer** restaura a página.
 
 ## Editor de texto matemático e hiperlinks

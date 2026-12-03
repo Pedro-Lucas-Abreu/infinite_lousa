@@ -20,7 +20,8 @@ import { deletePdfPageChanges, pdfPageNumber } from './pdf/page-deletion'
 import { PdfPagePreviews } from './pdf/preview'
 import { exportPdf, exportPng } from './pdf/export'
 import { ImagePreviews, importImage } from './ui/assets'
-import { cropImageAsset, type CropRect } from './ui/image-crop'
+import { recropPage } from './core/page-crop'
+import type { CropRect } from './core/types'
 import { ImageCropDialog } from './ui/image-crop-dialog'
 import { fitCamera, framesForPages } from './ui/frames'
 import { backgrounds, compassTools, initialFavorites, shapeTools, tools, Tools } from './ui/tools'
@@ -820,13 +821,12 @@ function Board() {
   async function saveImageCrop(rect: CropRect): Promise<string | undefined> {
     const doc = documentRef.current
     if (!imageCrop || !doc || fileOperation.current) return 'Aguarde a lousa ficar disponível.'
-    const { object, asset } = imageCrop
-    const result = await cropImageAsset(object, asset, rect)
-    if (!result) return 'O recorte mantém todos os pixels da imagem original.'
-    if (doc !== documentRef.current || fileOperation.current || sceneRef.current?.get(object.id) !== object) {
+    const { object } = imageCrop
+    if (sceneRef.current?.get(object.id) !== object) {
       return 'A imagem mudou enquanto o recorte estava aberto. Feche e tente novamente.'
     }
-    applyChanges([{ before: object, after: result.image }], [result.asset])
+    const after = recropPage(object, rect)
+    if (after !== object) applyChanges([{ before: object, after }])
     closeImageCrop()
   }
 
@@ -1243,7 +1243,7 @@ function Board() {
                 controller.current?.startRichEditor('link')
               }}>Inserir ou editar link</button>
             <button type="button" disabled={!selection.length} onClick={() => copySelection()} title={shortcutLabel('copy')}>Copiar</button>
-            <button type="button" disabled={!selection.length} onClick={() => copySelection(true)} title={shortcutLabel('cut')}>Recortar</button>
+            <button type="button" disabled={!selection.length} onClick={() => copySelection(true)} title={shortcutLabel('cut')}>Cortar seleção</button>
             <button type="button" disabled={fileBusy || selection.length !== 1 || selection[0]?.type !== 'image' || selection[0].locked}
               onClick={(event) => {
                 startImageCrop()
@@ -1381,7 +1381,7 @@ function Board() {
       <ShortcutsPanel open={shortcutsOpen} onClose={() => showShortcuts(false)} />
       {newBoardOpen && <NewBoardDialog busy={fileBusy} error={newBoardError} onChoose={confirmNewBoard}
         onCancel={() => showNewBoard(false)} />}
-      {imageCrop && <ImageCropDialog asset={imageCrop.asset} onCrop={saveImageCrop} onCancel={closeImageCrop} />}
+      {imageCrop && <ImageCropDialog asset={imageCrop.asset} crop={imageCrop.object.props.crop} onCrop={saveImageCrop} onCancel={closeImageCrop} />}
       {plotDraft && <PlotEditor initial={plotDraft.initial} editing={Boolean(plotDraft.object)}
         onSave={commitPlot} onCancel={closePlotEditor} />}
       {solidDraft && <SolidEditor initial={solidDraft.initial} editing={Boolean(solidDraft.object)}

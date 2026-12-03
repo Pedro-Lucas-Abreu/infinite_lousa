@@ -64,6 +64,13 @@ export interface Stroke extends ObjectBase {
   };
 }
 
+export interface CropRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
 export interface PageObject extends ObjectBase {
   readonly type: "image" | "pdfPage";
   readonly props: {
@@ -71,6 +78,7 @@ export interface PageObject extends ObjectBase {
     readonly height: number;
     readonly assetId: string;
     readonly pageIndex?: number;
+    readonly crop?: CropRect;
   };
 }
 
